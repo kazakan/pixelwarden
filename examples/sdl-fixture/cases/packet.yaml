@@ -1,5 +1,5 @@
 id: packet
-title: 스크립트와 UDP 패킷으로 화면 바꾸기
+title: Change the screen with a script and a UDP packet
 tags: [nightly]
 target: fixture
 steps:

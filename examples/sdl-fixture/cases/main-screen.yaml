@@ -1,5 +1,5 @@
 id: main-screen
-title: 시작 화면과 버튼 클릭
+title: Start screen and button click
 tags: [smoke, nightly]
 target: fixture
 steps:

@@ -1,27 +1,34 @@
-# SDL 픽스처 앱
+# SDL fixture app
 
-VRT 를 블랙박스로 시험하기 위한 결정적인 SDL 앱입니다. 같은 소스로 SDL2/SDL3, 동적/정적 링크를 모두 만들 수 있습니다. 화면 구성과 옵션(`--bug`, `--blink`, `--udp PORT`)은 `vrt_fixture.c` 맨 위 주석에 있습니다.
+A deterministic SDL app for testing VRT as a black box. The same source builds against SDL2 or SDL3, linked dynamically or statically. The scene and the options (`--bug`, `--blink`, `--udp PORT`, `--preset-text`, `--log`, `--crash-after`, ...) are described in the comment at the top of `vrt_fixture.c`.
 
-## Windows (Visual Studio 또는 mingw, SDL 자동 다운로드)
+## Windows (Visual Studio or MinGW, SDL downloaded automatically)
 
 ```powershell
 cmake -S . -B build-win-sdl2 -DVRT_FETCH_SDL=ON
 cmake --build build-win-sdl2 --config Release
 cmake -S . -B build-win-sdl3 -DVRT_FETCH_SDL=ON -DVRT_SDL3=ON
 cmake --build build-win-sdl3 --config Release
-# 정적 링크: -DVRT_SDL_STATIC=ON
+# static linking: -DVRT_SDL_STATIC=ON
 ```
 
-Visual Studio 생성기는 exe 를 `build-win-sdl2\Release\` 에 만듭니다. 그 경우 `examples/sdl-fixture/vrt.yaml` 의 경로를 맞춰 주세요.
+With MSYS2 MinGW-w64 (add `C:\msys64\mingw64\bin` to PATH):
 
-## Linux 에서 Windows exe 크로스 빌드
+```powershell
+cmake -S . -B build-win-sdl2 -G Ninja -DCMAKE_BUILD_TYPE=Release -DVRT_FETCH_SDL=ON
+cmake --build build-win-sdl2
+```
+
+The Visual Studio generator puts the exe in `build-win-sdl2\Release\`; adjust the paths in `examples/sdl-fixture/vrt.yaml` in that case.
+
+## Cross-building the Windows exe on Linux
 
 ```bash
 cmake -S . -B build-win-sdl2 -DCMAKE_TOOLCHAIN_FILE=mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release -DVRT_FETCH_SDL=ON
 cmake --build build-win-sdl2 -j
 ```
 
-## Linux (설치된 SDL2 사용)
+## Linux (installed SDL2)
 
 ```bash
 sudo apt install libsdl2-dev

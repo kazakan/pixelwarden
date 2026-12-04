@@ -1,3 +1,4 @@
 /target
 .vrt/
 fixtures/sdl/build*/
+*.log

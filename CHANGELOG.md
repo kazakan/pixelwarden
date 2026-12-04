@@ -1,0 +1,43 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.1] - 2026-12-04
+
+First release verified on a real Windows 11 PC. See `docs/tc-status.md` for the results.
+
+### Fixed
+- Windows adapter: Windows 11 rounded window corners clipped the bottom corners
+  of captures (black pixels in WGC, background showing through in screen capture).
+  The target window now gets square corners; opt out with `options.square_corners: false`.
+- Windows adapter: a click, move, drag or scroll on a point covered by another
+  (always-on-top) window went to that window. The target is now made topmost,
+  and the step fails with the covering window's name if it is still covered.
+- Console Ctrl+C on Windows killed the adapter immediately and left the app running
+  while vrt waited over 60 s. The adapter now runs in its own process group, the
+  launched app no longer inherits the adapter's stdout, and the runner kills the
+  app if the adapter died. vrt exits with code 2 and keeps the results.
+- `vrt schedule`: the generated `nightly.cmd` failed for project paths with
+  non-ASCII characters (e.g. Korean) because cmd.exe read the UTF-8 file in the
+  OEM code page. It now switches to code page 65001 first.
+- Windows fixture binaries in the release package are rebuilt from the current
+  fixture source (the 0.1.0 package had binaries without `--log`, `--preset-text`,
+  `--crash-after` and other options).
+
+### Changed
+- README and documentation are in English.
+
+## [0.1.0] - 2026-12-03
+
+First version: Rust core and `vrt` CLI, comparison engine, screen stabilization,
+JSON-RPC adapter protocol, Windows adapter (Windows.Graphics.Capture + SendInput),
+Linux X11 adapter (Composite + XTEST), mock adapter, SDL fixture app, and the P0
+system test cases automated on Linux.
+
+[Unreleased]: https://github.com/kazakan/vrt/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/kazakan/vrt/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/kazakan/vrt/releases/tag/v0.1.0

@@ -1,4 +1,4 @@
-//! System test cases from "VRT 시스템 검증 테스트 케이스" (P0), automated on
+//! System test cases from the VRT system test plan (P0), automated on
 //! Linux: the real `vrt` binary drives the real SDL fixture app through the
 //! X11 adapter on a private headless X server (Xvfb). Each test is named after
 //! its TC id. Windows-only aspects are noted in docs/tc-status.md.

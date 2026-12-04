@@ -1,5 +1,5 @@
 id: keyboard
-title: 키 입력과 텍스트 입력
+title: Key presses and text input
 tags: [nightly]
 target: fixture
 steps:

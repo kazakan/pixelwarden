@@ -1,105 +1,91 @@
-# P0 테스트 케이스 상태 (v0.1)
+# P0 test case status
 
-TC 문서의 P0 42개를 Linux(X11, Xvfb) 통합 테스트로 자동화했다.
-테스트 파일: `crates/vrt-cli/tests/linux_tc.rs` (테스트 함수 31개, 일부는 TC 여러 개를 묶음).
+The 42 P0 cases of the system test plan are automated as Linux (X11, Xvfb) integration tests in `crates/vrt-cli/tests/linux_tc.rs` (31 test functions; some cover several cases). The Windows-specific parts were checked by hand on a Windows 11 PC (see the second half of this page).
 
-실행: `Xvfb`가 설치돼 있으면 테스트가 알아서 띄운다. SDL 픽스처가 없으면 cmake로 빌드한다.
+Running: the tests start `Xvfb` themselves if it is installed, and build the SDL fixture with cmake if it is missing.
 
 ```
-cargo test --test linux_tc            # 약 2분
-VRT_NFR03_CASES=20 VRT_NFR03_RUNS=50 cargo test --test linux_tc tc_nfr_03   # NFR-03 전체 규모
+cargo test --test linux_tc            # about 2 minutes
+VRT_NFR03_CASES=20 VRT_NFR03_RUNS=50 cargo test --test linux_tc tc_nfr_03   # NFR-03 at full scale
 ```
 
-표기: ✅ Linux에서 자동 테스트 통과 · 🪟 Windows 실기에서만 확인 가능한 부분 (아직 미검증)
+Legend: ✅ passes · 🪟 Windows-specific part (results in the Windows section below)
 
-| TC | 내용 | Linux | Windows 전용으로 남는 부분 |
+| TC | What | Linux | Windows-specific part |
 |---|---|---|---|
-| CAP-01 | 창 클라이언트 영역 캡처, 픽셀 일치, 반복 동일 | ✅ | 🪟 WGC 경로, DWM 프레임 경계 자르기, 고 DPI |
-| CAP-02 | GPU/소프트웨어 렌더러가 검게 나오지 않음 | ✅ software, OpenGL × SDL2/SDL3 | 🪟 D3D11, D3D12 렌더러 |
-| CAP-03 | 다른 창에 가려져도 정확히 캡처 | ✅ (Composite) | 🪟 WGC의 가림 처리 |
-| CAP-04 | 영역 캡처 크기와 좌표 | ✅ | |
-| INP-01 | 창 위치와 무관한 창 좌표 클릭 | ✅ 창 (0,0), (500,250) | 🪟 멀티 모니터, 음수 좌표 가상 데스크톱 |
-| INP-02 | 영문, 숫자, 기호, 한글 입력 | ✅ 프리셋 화면과 픽셀 일치 | 🪟 SendInput 유니코드, IME 켜진 상태 |
-| INP-03 | 다른 창이 포커스를 가져가도 입력이 대상에 감 | ✅ 방해 창 로그에 입력 0건 | 🪟 포그라운드 잠금(SetForegroundWindow 제한) |
-| INP-04 | 이미지 템플릿 클릭, 못 찾으면 실패 + 스크린샷 | ✅ | |
-| STB-01 | 정적 화면은 1초 안에 안정 판정 | ✅ | |
-| STB-02 | 유한 애니메이션 종료 후 캡처 | ✅ 3초 애니메이션 | |
-| STB-03 | 끝없는 변화는 unstable, 마지막 프레임 보존 | ✅ | |
-| STB-04 | 변하는 영역 마스크 시 안정 | ✅ | |
-| STB-05 | 마우스 커서가 이미지에 없음 | ✅ | 🪟 WGC 커서 제외 옵션, BitBlt 폴백 |
-| CMP-01 | 동일 이미지 통과 | ✅ | |
-| CMP-02 | 기준 이하 차이 통과 (0.05%) | ✅ | |
-| CMP-03 | 기준 초과 차이 실패 + diff 강조 | ✅ | |
-| CMP-04 | 안티앨리어싱만 다른 경우 | ✅ | |
-| CMP-05 | 크기 다름은 실패(크래시 아님) | ✅ | |
-| CMP-06 | 마스크 안 차이 무시 | ✅ | |
-| CMP-07 | 실패 시 actual/expected/diff/side-by-side + result.json | ✅ | |
-| CMP-08 | 100회 비교 결과 동일 | ✅ | |
-| CASE-01 | 잘못된 YAML을 파일과 줄 번호로 보고, 실행 전 중단 | ✅ | |
-| CASE-02 | 어댑터가 못 하는 스텝은 대상 실행 전 거부 | ✅ (mock) | |
-| CASE-03 | 첫 실행 NEW, exit 1 | ✅ | |
-| CASE-04 | approve 시 기준 이미지 + 승인자/시각 기록, 재실행 통과 | ✅ | |
-| CASE-05 | 태그 스위트가 해당 케이스만 실행 | ✅ | |
-| SCR-01 | 스크립트 성공과 변수 전달 | ✅ | |
-| SCR-02 | 스크립트 실패 시 케이스 실패 | ✅ | |
-| SCR-03 | 스크립트 타임아웃 시 프로세스 트리 종료 | ✅ | 🪟 taskkill /T 경로 |
-| SCR-04 | 스크립트가 받는 환경 변수(VRT_*) | ✅ | |
-| SCR-05 | 백그라운드 스크립트가 케이스보다 오래 살지 않음 | ✅ 정상, 실패, Ctrl+C | 🪟 Job/프로세스 그룹 차이 |
-| SCR-06 | UDP 패킷으로 화면 변화 | ✅ | 🪟 방화벽 프롬프트 |
-| SCR-07 | 닫힌 포트 TCP는 실패하고 거기서 중단 | ✅ | |
-| CLI-01 | 종료 코드 0/1/2 | ✅ | |
-| CLI-02 | 케이스 id, 스위트, 태그 필터 | ✅ | |
-| CLI-03 | 체크포인트 단위 승인과 전체 승인 | ✅ | |
-| CLI-04 | Ctrl+C 시 앱/어댑터/스크립트 종료, 결과 보존, exit 2 | ✅ SIGINT | 🪟 콘솔 Ctrl+C 이벤트 전달 |
-| CLI-05 | 한글과 공백이 있는 경로 | ✅ | 🪟 Windows 경로/코드페이지 |
-| NFR-01 | 크래시한 앱은 자기 케이스만 실패 | ✅ | 🪟 WER 오류 대화상자 |
-| NFR-02 | 멈춘 앱 강제 종료 후 다음 케이스 진행 | ✅ | |
-| NFR-03 | 변경 없는 앱 반복 실행 시 거짓 양성 0 | ✅ 전체 규모 20케이스×50회 = 1000회 비교, 거짓 실패 0 (아래 참고) | 🪟 야간 실행 환경(잠금 화면, 절전) |
-| NFR-04 | 정상/실패/취소/크래시 후 남는 프로세스·임시 파일 없음 | ✅ | |
+| CAP-01 | client-area capture, pixel-exact, identical on repeat | ✅ | 🪟 WGC path, DWM frame crop, high DPI |
+| CAP-02 | GPU/software renderers don't come out black | ✅ software, OpenGL × SDL2/SDL3 | 🪟 D3D11, D3D12 renderers |
+| CAP-03 | correct capture while covered by other windows | ✅ (Composite) | 🪟 WGC occlusion |
+| CAP-04 | region capture size and coordinates | ✅ | |
+| INP-01 | clicks in window coordinates wherever the window is | ✅ window at (0,0), (500,250) | 🪟 multi-monitor, negative virtual-desktop coordinates |
+| INP-02 | Latin, digits, symbols, Hangul input | ✅ pixel-identical to the preset screen | 🪟 SendInput Unicode, IME on |
+| INP-03 | input reaches the target even if another window takes focus | ✅ decoy window received 0 inputs | 🪟 foreground lock (SetForegroundWindow limits) |
+| INP-04 | click by image template; fail with a screenshot if not found | ✅ | |
+| STB-01 | a static screen is judged stable within 1 s | ✅ | |
+| STB-02 | capture after a finite animation ends | ✅ 3 s animation | |
+| STB-03 | endless change → unstable, last frame kept | ✅ | |
+| STB-04 | stable once the changing area is masked | ✅ | |
+| STB-05 | no mouse cursor in images | ✅ | 🪟 WGC cursor exclusion, BitBlt fallback |
+| CMP-01 | identical images pass | ✅ | |
+| CMP-02 | differences under the threshold pass (0.05 %) | ✅ | |
+| CMP-03 | differences over the threshold fail, diff highlighted | ✅ | |
+| CMP-04 | anti-aliasing-only differences | ✅ | |
+| CMP-05 | different size fails (no crash) | ✅ | |
+| CMP-06 | differences inside masks are ignored | ✅ | |
+| CMP-07 | on failure: actual/expected/diff/side-by-side + result.json | ✅ | |
+| CMP-08 | 100 comparisons give the same result | ✅ | |
+| CASE-01 | invalid YAML reported with file and line, before running | ✅ | |
+| CASE-02 | steps the adapter can't do are rejected before the target starts | ✅ (mock) | |
+| CASE-03 | first run is NEW, exit 1 | ✅ | |
+| CASE-04 | approve stores the baseline + approver/time; rerun passes | ✅ | |
+| CASE-05 | a tag suite runs only matching cases | ✅ | |
+| SCR-01 | script success and variable passing | ✅ | |
+| SCR-02 | script failure fails the case | ✅ | |
+| SCR-03 | script timeout kills the process tree | ✅ | 🪟 taskkill /T path |
+| SCR-04 | environment variables scripts receive (VRT_*) | ✅ | |
+| SCR-05 | background scripts don't outlive the case | ✅ normal, failure, Ctrl+C | 🪟 job/process group differences |
+| SCR-06 | screen changes via UDP packet | ✅ | 🪟 firewall prompt |
+| SCR-07 | TCP to a closed port fails and stops there | ✅ | |
+| CLI-01 | exit codes 0/1/2 | ✅ | |
+| CLI-02 | case id, suite and tag filters | ✅ | |
+| CLI-03 | approve per checkpoint and approve all | ✅ | |
+| CLI-04 | Ctrl+C stops app/adapter/scripts, keeps results, exit 2 | ✅ SIGINT | 🪟 console Ctrl+C event |
+| CLI-05 | paths with Hangul and spaces | ✅ | 🪟 Windows paths / code pages |
+| NFR-01 | a crashing app fails only its own case | ✅ | 🪟 WER error dialog |
+| NFR-02 | a hung app is killed and the next case runs | ✅ | |
+| NFR-03 | no false positives when an unchanged app is run repeatedly | ✅ 20 cases × 50 runs = 1000 comparisons, 0 false failures (see below) | 🪟 nightly environment (lock screen, sleep) |
+| NFR-04 | no leftover processes or temp files after pass/fail/cancel/crash | ✅ | |
 
-## Windows에서만 확인할 것 (요약)
+## NFR-03: problem found and fixed on Linux
 
-Linux 테스트로는 대신할 수 없는 Windows 쪽 확인 항목이다. Windows PC에서 같은 시나리오를 돌려 확인해야 한다.
+The first 1000 runs had 3 false failures (0.3 %). SDL2's X11 backend drops a click that arrives within 10 ms of gaining focus as a "focus click". When the app was busy right after starting and read FocusIn and the first click together, the click was lost.
 
-1. WGC 캡처의 정확도와 커서 제외, DPI 125/150%에서의 좌표 (CAP-01, STB-05, INP-01)
-2. D3D11/D3D12 렌더러 SDL 앱 캡처 (CAP-02)
-3. 포그라운드 잠금 상황에서의 포커스 획득 (INP-03)
-4. SendInput 한글 입력과 IME (INP-02)
-5. 콘솔 Ctrl+C, taskkill 프로세스 트리 정리 (CLI-04, SCR-03, SCR-05)
-6. 잠금 화면, 절전 상태 감지와 작업 스케줄러 야간 실행 (NFR-03, `vrt doctor`, `vrt schedule`)
+The X11 adapter now sends `_NET_WM_PING` after mapping a window or changing focus and waits for the app to answer (that is, to process all earlier events) before sending input. After the fix: 0 false failures in 1000 runs. Apps that don't support the ping get a 100 ms wait.
 
-## NFR-03에서 찾아 고친 문제
+## Windows results (2026-12-04, Windows 11 build 26200, 1920x1080 at 100 % plus a second monitor, Intel GPU)
 
-처음 1000회 반복에서 거짓 실패가 3번(0.3%) 나왔다. 원인은 SDL2의 X11 백엔드가 포커스를 받은 뒤 10 ms 안에 온 클릭을 "포커스 클릭"으로 보고 버리는 동작이었다. 앱이 시작 직후 바빠서 FocusIn과 첫 클릭을 한 번에 읽으면 클릭이 사라진다.
-
-X11 어댑터가 창을 띄우거나 포커스를 바꾼 뒤 `_NET_WM_PING`을 보내고, 앱이 답할 때까지(= 그 앞의 이벤트를 다 처리할 때까지) 기다린 다음 입력을 보내도록 고쳤다. 고친 뒤 1000회에서 거짓 실패 0. 핑을 지원하지 않는 앱은 100 ms를 기다린다.
-
-Windows의 SDL2에는 같은 동작이 없는 것으로 알고 있지만, Windows 실기에서 NFR-03을 돌려 확인해야 한다.
-
-## Windows 실기 결과 (2026-12-04, Windows 11 26200, 1920x1080 100% + 보조 모니터, Intel GPU)
-
-| 항목 | 결과 |
+| Item | Result |
 |---|---|
-| 기본 흐름 (doctor → run NEW → approve → run PASS, `--bug` → FAIL) | ✅ |
-| CAP-01 WGC 캡처, Linux 베이스라인과 픽셀 비교 | ✅ (모서리 수정 후 0 px 차이) |
-| CAP-02 SDL2 software/D3D9/D3D11/D3D12/OpenGL, SDL3 software/D3D11/D3D12/Vulkan/OpenGL, 정적 링크 | ✅ 모두 같은 이미지 (프로세스가 실제로 해당 DLL을 로드한 것 확인) |
-| CAP-03 항상 위 창에 가려진 상태 캡처 (WGC, PrintWindow) | ✅ (screen 모드는 가린 창이 찍힘, 문서대로) |
-| STB-05 커서가 창 위에 있어도 이미지에 없음 (WGC, PrintWindow, BitBlt) | ✅ |
-| INP-01 보조 모니터(x=2100)에서 클릭/입력 | ✅ (음수 좌표 모니터 배치는 미확인) |
-| INP-02 한글/영문/숫자/기호 `type`, 한국어 IME 켜고 한글 모드에서 `type`과 `key` | ✅ 프리셋 화면과 0 px 차이 |
-| INP-03 다른 창이 포커스를 가져가도 입력이 대상에 감 | ✅ 방해 창 입력 0건 |
-| SCR-03/05 스크립트 타임아웃, 백그라운드 스크립트 프로세스 트리 정리 | ✅ |
-| CLI-04 콘솔 Ctrl+C | ✅ (수정 후) exit 2, 결과 저장, 남는 프로세스 없음 |
-| CLI-05 한글과 공백이 있는 경로 | ✅ (`vrt schedule`의 nightly.cmd는 수정 후) |
-| NFR-01 크래시 앱 → 해당 케이스만 error, WER 대화상자 안 남음 | ✅ |
-| NFR-02 멈춘 앱 강제 종료 후 다음 케이스 진행 | ✅ |
-| NFR-03 예제 3케이스 25회 반복 (100회 비교) | ✅ 거짓 실패 0 |
-| DPI 125/150%, 잠금 화면/절전, 작업 스케줄러 실제 등록 | 미확인 (시스템 설정 변경이 필요해 하지 않음) |
+| Basic flow (doctor → run NEW → approve → run PASS, `--bug` → FAIL) | ✅ |
+| CAP-01 WGC capture compared pixel by pixel with the Linux baselines | ✅ 0 px difference (after the corner fix) |
+| CAP-02 SDL2 software/D3D9/D3D11/D3D12/OpenGL, SDL3 software/D3D11/D3D12/Vulkan/OpenGL, static builds | ✅ all identical (checked that each process really loaded that renderer's DLLs) |
+| CAP-03 capture while covered by an always-on-top window (WGC, PrintWindow) | ✅ (screen mode captures the covering window, as documented) |
+| STB-05 cursor over the window doesn't appear (WGC, PrintWindow, BitBlt) | ✅ |
+| INP-01 click and type with the window on the second monitor (x=2100) | ✅ (negative-coordinate monitor layout not checked) |
+| INP-02 Hangul/Latin/digits/symbols with `type`; Korean IME on in Hangul mode with `type` and `key` | ✅ 0 px difference from the preset screen |
+| INP-03 another window takes focus | ✅ decoy window received 0 inputs |
+| SCR-03/05 script timeout, background script process-tree cleanup | ✅ |
+| CLI-04 console Ctrl+C | ✅ (after fix) exit 2, results saved, no leftover processes |
+| CLI-05 paths with Hangul and spaces | ✅ (`vrt schedule`'s nightly.cmd after fix) |
+| NFR-01 crashing app → only its case is an error, no WER dialog left | ✅ |
+| NFR-02 hung app killed, next case runs | ✅ |
+| NFR-03 example project, 3 cases × 25 runs (100 comparisons) | ✅ 0 false failures |
+| DPI 125/150 %, lock screen/sleep, real Task Scheduler registration | not checked (needs system setting changes) |
 
-Windows에서 찾아 고친 문제:
+Problems found on Windows and fixed in 0.1.1:
 
-1. 패키지에 든 Windows 픽스처 exe가 옛 소스로 빌드돼 `--log`, `--preset-text`, `--pos`, `--title`, `--crash-after`, `--hang-after`, `--grab-focus` 등이 없었다. Windows(MSYS2 mingw64)에서 다시 빌드.
-2. Windows 11 둥근 모서리 때문에 WGC 캡처의 아래 두 모서리 36 px가 검게 나오고, screen 캡처에서는 뒤 배경이 비쳤다. 어댑터가 대상 창에 `DWMWCP_DONOTROUND`를 설정 (`options.square_corners: false`로 끔).
-3. 항상 위 창이 클릭 지점을 가리면 클릭/휠이 그 창으로 갔다. 어댑터가 가려진 걸 감지하면 대상을 topmost로 올리고, 그래도 가려지면 가린 창 이름과 함께 오류를 낸다.
-4. 콘솔 Ctrl+C 시 어댑터가 같이 죽고, 앱이 어댑터의 stdout(RPC 파이프)을 물려받아 vrt가 60초 넘게 멈추고 앱이 남았다. 어댑터를 별도 프로세스 그룹으로 띄우고, 앱은 stdio를 null로, 어댑터가 죽으면 runner가 앱을 종료.
-5. `vrt schedule`이 만드는 nightly.cmd가 UTF-8인데 cmd.exe는 CP949로 읽어 한글 경로로 `cd`를 못 했다. `chcp 65001` 추가.
+1. The Windows fixture exes in the 0.1.0 package were built from older source and lacked `--log`, `--preset-text`, `--pos`, `--title`, `--crash-after`, `--hang-after`, `--grab-focus` and others. Rebuilt on Windows (MSYS2 MinGW-w64).
+2. Windows 11 rounded window corners made the two bottom corners of WGC captures black (36 px), and let the background show through in screen capture. The adapter now sets `DWMWCP_DONOTROUND` on the target window (turn off with `options.square_corners: false`).
+3. When an always-on-top window covered the click point, clicks and wheel events went to that window. The adapter now detects this, makes the target topmost, and fails with the covering window's name if it is still covered.
+4. On console Ctrl+C the adapter died at once, and the app had inherited the adapter's stdout (the RPC pipe), so vrt waited over 60 s and the app was left running. The adapter now runs in its own process group, the app gets null stdio, and the runner kills the app if the adapter died.
+5. The nightly.cmd written by `vrt schedule` is UTF-8 but cmd.exe read it as CP949, so `cd` into a Hangul path failed. It now starts with `chcp 65001`.

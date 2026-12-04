@@ -1,98 +1,103 @@
-# 프로젝트와 케이스 형식
+# Project and case format
 
 ## vrt.yaml
 
 ```yaml
 name: my-app
 
-# 베이스라인을 나누는 환경 키. 변수: {os} {os_version} {screen} {dpi} {scale} {host}
+# Environment key that separates baselines. Variables: {os} {os_version} {screen} {dpi} {scale} {host}
 env_key: "{os}-{screen}-{scale}"
 
 defaults:
-  threshold:                  # 판정 기준 (프로젝트 → 스위트 → 체크포인트 순으로 덮어씀)
-    max_diff_ratio: 0.001     # 다른 픽셀 비율 상한 (기본 0.1 %)
-    pixel_tolerance: 0.1      # 픽셀 하나의 색 차이 허용치 0..1 (YIQ, pixelmatch 와 같은 척도)
-    ignore_antialiasing: true # 안티앨리어싱으로 보이는 픽셀은 차이로 세지 않음
-    max_diff_pixels: 500      # (선택) 다른 픽셀 수 상한
-    max_cluster_pixels: 100   # (선택) 가장 큰 차이 덩어리 크기 상한
-    min_ssim: 0.98            # algorithm: ssim 일 때 하한
-  stabilize:                  # 캡처 전 화면 안정 대기
+  threshold:                  # pass criteria (overridden by project → suite → checkpoint)
+    max_diff_ratio: 0.001     # max ratio of differing pixels (default 0.1 %)
+    pixel_tolerance: 0.1      # per-pixel color tolerance 0..1 (YIQ, same scale as pixelmatch)
+    ignore_antialiasing: true # don't count pixels that look like anti-aliasing
+    max_diff_pixels: 500      # (optional) max number of differing pixels
+    max_cluster_pixels: 100   # (optional) max size of the largest cluster of differences
+    min_ssim: 0.98            # lower bound when algorithm: ssim
+  stabilize:                  # wait for a stable screen before capturing
     interval_ms: 100
-    stable_frames: 3          # 연속으로 같아야 하는 프레임 수
+    stable_frames: 3          # consecutive identical frames required
     timeout_ms: 10000
-    max_diff_ratio: 0.0       # 이 비율 이하로 바뀌면 "같은 프레임"으로 봄
+    max_diff_ratio: 0.0       # frames that differ by at most this ratio count as "the same"
   script_timeout_ms: 30000
 
 targets:
   game:
     adapter: windows          # vrt-adapter-windows
-    path: C:/games/mygame/game.exe   # 상대 경로는 프로젝트 폴더 기준
+    path: C:/games/mygame/game.exe   # relative paths are relative to the project folder
     args: [--windowed]
-    cwd: C:/games/mygame      # 생략하면 exe 폴더
+    cwd: C:/games/mygame      # defaults to the exe's folder
     env: { SDL_RENDER_DRIVER: software }
-    window: { width: 1280, height: 720, x: 0, y: 0 }   # 클라이언트 영역 크기 고정
-    window_title: "My Game"   # (선택) 제목으로 창 찾기. path 없이 쓰면 이미 떠 있는 창에 붙음
+    window: { width: 1280, height: 720, x: 0, y: 0 }   # fixes the client area size
+    window_title: "My Game"   # (optional) find the window by title; without path, attach to a running window
     startup_timeout_ms: 15000
     options:
-      capture: auto           # auto(WGC, 실패 시 화면) | wgc | printwindow | screen
-      input_delay_ms: 30      # 입력 후 대기
-    on:                       # 호스트 OS 별 덮어쓰기
+      capture: auto           # auto (WGC, screen on failure) | wgc | printwindow | screen
+      input_delay_ms: 30      # wait after each input
+      square_corners: true    # Windows 11: turn off rounded window corners while testing
+    on:                       # overrides per host OS
       linux: { adapter: x11, path: ./build/game }
 
 suites:
   nightly:
-    tags: [nightly]           # 태그가 하나라도 맞으면 포함
-    cases: [login]            # 또는 id 로 직접
+    tags: [nightly]           # included if any tag matches
+    cases: [login]            # or by id
     threshold: { max_diff_ratio: 0.002 }
 ```
 
-## 케이스 (cases/**/*.yaml)
+## Cases (cases/**/*.yaml)
 
 ```yaml
-id: main-menu                 # 영문, 숫자, - _ . 만
-title: 메인 메뉴
+id: main-menu                 # letters, digits, - _ . only
+title: Main menu
 tags: [smoke, nightly]
 target: game
-vars: { user: qa }            # ${user} 로 사용
+vars: { user: qa }            # used as ${user}
 steps:
   - launch: {}
   - wait_stable: { masks: [{x: 1200, y: 0, w: 80, h: 20}] }
-  - click: { x: 640, y: 360 }                    # 클라이언트 영역 좌표 (물리 픽셀)
+  - click: { x: 640, y: 360 }                    # client-area coordinates (physical pixels)
   - click: { x: 10, y: 10, button: right, double: true }
   - mouse_move: { x: 100, y: 100 }
   - drag: { from: [10, 10], to: [200, 10] }
-  - scroll: { x: 300, y: 300, dy: -3 }           # 휠 칸 수, + 위
+  - scroll: { x: 300, y: 300, dy: -3 }           # wheel notches, + is up
   - key: { key: ctrl+s }                         # enter, esc, f5, left, alt+f4, shift+plus ...
   - key: { key: n, repeat: 3 }
-  - type: { text: "hello ${user}" }              # 유니코드 텍스트
+  - type: { text: "hello ${user}" }              # Unicode text
   - wait: { ms: 500 }
   - capture:
-      name: menu                                 # 베이스라인 파일 이름
-      region: { x: 0, y: 0, w: 640, h: 360 }     # (선택) 이 영역만 비교
-      masks: [{ x: 1200, y: 0, w: 80, h: 20 }]   # 비교에서 제외 (시계, 커서)
+      name: menu                                 # baseline file name
+      region: { x: 0, y: 0, w: 640, h: 360 }     # (optional) compare only this area
+      masks: [{ x: 1200, y: 0, w: 80, h: 20 }]   # excluded from comparison (clocks, cursors)
       algorithm: pixel                           # pixel | ssim
       threshold: { max_diff_ratio: 0.0 }
-      stable: true                               # 기본 true: 안정화 후 캡처
+      stable: true                               # default true: capture after stabilization
   - script: { run: [python, scripts/send.py, "${run_id}"], timeout_ms: 10000 }
-  - script: { run: [scripts/replay.exe], background: true }   # 케이스가 끝나면 종료
+  - script: { run: [scripts/replay.exe], background: true }   # stopped when the case ends
   - packet: { proto: udp, to: "127.0.0.1:9000", hex: "01 02 ${code}" }
   - packet: { proto: tcp, to: "127.0.0.1:9001", text: "LOGIN qa", repeat: 3, interval_ms: 100 }
   - close: {}
 ```
 
-### 스크립트 단계
+### Script steps
 
-- 상대 경로 프로그램(`scripts/x.py`)은 프로젝트 폴더 기준, 이름만 쓰면 PATH 에서 찾습니다.
-- 환경 변수로 `VRT_RUN_ID`, `VRT_CASE_ID`, `VRT_PID`, `VRT_WINDOW`, `VRT_ARTIFACT_DIR`, `VRT_PROJECT_DIR` 와 케이스 변수 전체(`VRT_<이름>`)를 넘깁니다.
-- 종료 코드가 0 이 아니거나 시간을 넘기면 케이스는 실행 오류(error)입니다.
-- 표준 출력의 마지막 줄이 JSON 객체면 그 문자열/숫자 필드가 다음 단계의 `${변수}` 가 됩니다.
-- 출력은 `.vrt/runs/<run>/<case>/script-N.log` 에 남습니다.
+- A relative program path (`scripts/x.py`) is relative to the project folder; a bare name is looked up in PATH.
+- Scripts get `VRT_RUN_ID`, `VRT_CASE_ID`, `VRT_PID`, `VRT_WINDOW`, `VRT_ARTIFACT_DIR`, `VRT_PROJECT_DIR` and every case variable (`VRT_<name>`) as environment variables.
+- A non-zero exit code or a timeout makes the case a run error (error). The whole process tree is killed.
+- If the last line of standard output is a JSON object, its string/number fields become `${variables}` for later steps.
+- Output is saved in `.vrt/runs/<run>/<case>/script-N.log`.
 
-### 판정
+### Verdicts
 
-| 결과 | 뜻 |
+| Verdict | Meaning |
 |---|---|
-| pass | 기준 이내 |
-| fail | 기준 초과, 또는 크기가 다름 |
-| new | 이 환경 키의 베이스라인이 없음 → `vrt approve` |
-| error | 실행 실패 (앱, 어댑터, 스크립트, 화면 잠금) |
+| pass | within the threshold |
+| fail | over the threshold, or the size differs |
+| new | no baseline for this environment key → `vrt approve` |
+| error | the run failed (app, adapter, script, screen lock) |
+
+### Mouse input on Windows
+
+SendInput delivers mouse events to whatever window is on top at that point. If another window (often an always-on-top one) covers the point, the Windows adapter makes the target topmost for the rest of the case; if the point is still covered, the step fails with the name of the covering window instead of clicking somewhere else.
