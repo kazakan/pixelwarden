@@ -2,7 +2,7 @@
 name = "vrt-cli"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+publish.workspace = true
 description = "VRT command line interface."
 
 [[bin]]

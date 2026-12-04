@@ -1,4 +1,4 @@
-# VRT — a general-purpose Visual Regression Test system
+# pixelwarden — a general-purpose Visual Regression Test system (VRT)
 
 VRT tests programs **as black boxes**, including ones whose code you can't change (for example compiled SDL2/SDL3 binaries): it launches them, sends input, captures the screen, and compares the captures with approved baselines. It has a Rust core and CLI, a Windows adapter and a Linux (X11) adapter. A GUI (Tauri) is planned.
 
@@ -100,4 +100,4 @@ VRT follows [Semantic Versioning](https://semver.org/). All crates share the wor
 
 ## License
 
-Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
+No license yet: the project is still being tested. Until a license is added, all rights are reserved.

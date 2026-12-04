@@ -2,7 +2,7 @@
 name = "vrt-adapter-x11"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+publish.workspace = true
 description = "VRT adapter for Linux/X11 apps as black boxes (XGetImage + XTEST). Used to test SDL targets on Linux and in headless Xvfb."
 
 [[bin]]

@@ -2,7 +2,7 @@
 name = "vrt-adapter-windows"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+publish.workspace = true
 description = "VRT adapter for Windows desktop apps (incl. SDL2/SDL3 binaries) as black boxes: Windows.Graphics.Capture + SendInput."
 
 [[bin]]

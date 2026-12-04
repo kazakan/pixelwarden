@@ -2,7 +2,7 @@
 name = "vrt-adapter-mock"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+publish.workspace = true
 description = "Simulated target for testing the VRT pipeline on any OS."
 
 [[bin]]

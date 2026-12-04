@@ -30,6 +30,7 @@ First release verified on a real Windows 11 PC. See `docs/tc-status.md` for the 
 
 ### Changed
 - README and documentation are in English.
+- The project is published as `pixelwarden` (the command is still `vrt`). No license yet.
 
 ## [0.1.0] - 2026-12-03
 
@@ -38,6 +39,6 @@ JSON-RPC adapter protocol, Windows adapter (Windows.Graphics.Capture + SendInput
 Linux X11 adapter (Composite + XTEST), mock adapter, SDL fixture app, and the P0
 system test cases automated on Linux.
 
-[Unreleased]: https://github.com/kazakan/vrt/compare/v0.1.1...HEAD
-[0.1.1]: https://github.com/kazakan/vrt/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/kazakan/vrt/releases/tag/v0.1.0
+[Unreleased]: https://github.com/kazakan/pixelwarden/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/kazakan/pixelwarden/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/kazakan/pixelwarden/releases/tag/v0.1.0
