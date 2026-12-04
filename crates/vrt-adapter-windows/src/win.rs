@@ -7,7 +7,7 @@ use crate::keys::{parse_chord, Vk};
 use anyhow::{anyhow, bail, Context, Result};
 use image::RgbaImage;
 use std::collections::BTreeMap;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use vrt_core::adapter::{Adapter, Capabilities, EnvInfo, InputAction, LaunchSpec, SessionInfo};
 use vrt_core::model::{MouseButton, Rect};
@@ -23,7 +23,10 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
     D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+use windows::Win32::Graphics::Dwm::{
+    DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+    DWM_WINDOW_CORNER_PREFERENCE,
+};
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::{
     BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SelectObject,
@@ -45,10 +48,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, EnumWindows, GetClientRect, GetForegroundWindow, GetSystemMetrics, GetWindow, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, GW_OWNER,
-    SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOZORDER,
-    SW_RESTORE, WM_CLOSE,
+    BringWindowToTop, EnumWindows, GetAncestor, GetClientRect, GetForegroundWindow, GetSystemMetrics, GetWindow, GetWindowRect,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW, SetForegroundWindow, SetWindowPos,
+    ShowWindow, WindowFromPoint, GA_ROOT, GW_OWNER, HWND_NOTOPMOST, HWND_TOPMOST, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, WM_CLOSE,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +69,8 @@ pub struct WinAdapter {
     backend: Backend,
     input_delay: Duration,
     warned_fallback: bool,
+    /// We made the target topmost so that a covering window can't take its mouse input.
+    topmost: bool,
 }
 
 impl WinAdapter {
@@ -77,7 +82,7 @@ impl WinAdapter {
             // Keep the machine and display awake while the adapter runs (nightly runs).
             SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
         }
-        Ok(WinAdapter { hwnd: None, child: None, backend: Backend::Auto, input_delay: Duration::from_millis(30), warned_fallback: false })
+        Ok(WinAdapter { hwnd: None, child: None, backend: Backend::Auto, input_delay: Duration::from_millis(30), warned_fallback: false, topmost: false })
     }
 
     fn hwnd(&self) -> Result<HWND> {
@@ -143,6 +148,40 @@ impl WinAdapter {
         let nx = (((sx - vx) as i64 * 65535 + (vw as i64 - 1) / 2) / (vw as i64 - 1)) as i32;
         let ny = (((sy - vy) as i64 * 65535 + (vh as i64 - 1) / 2) / (vh as i64 - 1)) as i32;
         Ok(mouse(nx, ny, 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK))
+    }
+
+    /// The top-level window that would receive a mouse event at this client
+    /// point, if it is not the target.
+    fn covering_window(&self, h: HWND, x: i32, y: i32) -> Result<Option<HWND>> {
+        let (cx, cy, _, _) = self.client_rect_screen(h)?;
+        let w = unsafe { WindowFromPoint(POINT { x: cx + x, y: cy + y }) };
+        if w.is_invalid() {
+            return Ok(Some(w));
+        }
+        let root = unsafe { GetAncestor(w, GA_ROOT) };
+        Ok(if root == h { None } else { Some(root) })
+    }
+
+    /// SendInput mouse events go to whatever window is on top at that point. If
+    /// another window (often an always-on-top one) covers the point, make the
+    /// target topmost; if it is still covered, fail instead of clicking elsewhere.
+    fn ensure_reachable(&mut self, h: HWND, x: i32, y: i32) -> Result<()> {
+        if self.covering_window(h, x, y)?.is_none() {
+            return Ok(());
+        }
+        unsafe {
+            let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        self.topmost = true;
+        std::thread::sleep(Duration::from_millis(50));
+        match self.covering_window(h, x, y)? {
+            None => Ok(()),
+            Some(o) if o.is_invalid() => bail!("client point ({x},{y}) is outside the screen; mouse input can't reach it"),
+            Some(o) => bail!(
+                "client point ({x},{y}) is covered by another window \"{}\"; mouse input would go to that window",
+                window_title(o)
+            ),
+        }
     }
 
     fn capture_client(&mut self, h: HWND) -> Result<RgbaImage> {
@@ -571,6 +610,9 @@ impl Adapter for WinAdapter {
                 }
                 let mut cmd = Command::new(path);
                 cmd.args(&spec.args).envs(&spec.env);
+                // Don't let the app inherit our stdout: that is the RPC pipe to vrt, and an
+                // app holding it keeps vrt waiting for the adapter's output after the adapter dies.
+                cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
                 match &spec.cwd {
                     Some(c) => {
                         cmd.current_dir(c);
@@ -613,6 +655,20 @@ impl Adapter for WinAdapter {
             std::thread::sleep(Duration::from_millis(100));
         };
         self.hwnd = Some(hwnd);
+        // Windows 11 rounds window corners, which clips the bottom corners of the
+        // client area (and lets the desktop show through in screen capture).
+        // Ask for square corners; ignored on Windows 10. Opt out with options.square_corners: false.
+        if spec.options.get("square_corners").and_then(|v| v.as_bool()).unwrap_or(true) {
+            let pref: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_DONOTROUND;
+            unsafe {
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_WINDOW_CORNER_PREFERENCE,
+                    &pref as *const DWM_WINDOW_CORNER_PREFERENCE as *const _,
+                    std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+                );
+            }
+        }
         if let Some(w) = spec.window {
             set_client_size(hwnd, w.x, w.y, w.width, w.height)?;
         }
@@ -637,6 +693,7 @@ impl Adapter for WinAdapter {
         match action {
             InputAction::Click { x, y, button, double } => {
                 let (down, up) = buttons(*button);
+                self.ensure_reachable(h, *x, *y)?;
                 let mv = self.mouse_to(h, *x, *y)?;
                 self.send(&[mv])?;
                 std::thread::sleep(Duration::from_millis(10));
@@ -649,11 +706,14 @@ impl Adapter for WinAdapter {
                 }
             }
             InputAction::MouseMove { x, y } => {
+                self.ensure_reachable(h, *x, *y)?;
                 let mv = self.mouse_to(h, *x, *y)?;
                 self.send(&[mv])?;
             }
             InputAction::Drag { from, to, button } => {
                 let (down, up) = buttons(*button);
+                self.ensure_reachable(h, from[0], from[1])?;
+                self.ensure_reachable(h, to[0], to[1])?;
                 self.send(&[self.mouse_to(h, from[0], from[1])?])?;
                 self.send(&[mouse(0, 0, 0, down)])?;
                 let steps = 10;
@@ -666,6 +726,7 @@ impl Adapter for WinAdapter {
                 self.send(&[mouse(0, 0, 0, up)])?;
             }
             InputAction::Scroll { x, y, dx, dy } => {
+                self.ensure_reachable(h, *x, *y)?;
                 self.send(&[self.mouse_to(h, *x, *y)?])?;
                 if *dy != 0 {
                     self.send(&[mouse(0, 0, dy * 120, MOUSEEVENTF_WHEEL)])?;
@@ -697,6 +758,11 @@ impl Adapter for WinAdapter {
 
     fn close(&mut self) -> Result<()> {
         if let Some(h) = self.hwnd.take() {
+            if std::mem::take(&mut self.topmost) && unsafe { IsWindow(Some(h)) }.as_bool() {
+                unsafe {
+                    let _ = SetWindowPos(h, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            }
             if self.child.is_some() {
                 unsafe {
                     let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));

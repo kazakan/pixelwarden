@@ -75,3 +75,31 @@ Linux 테스트로는 대신할 수 없는 Windows 쪽 확인 항목이다. Wind
 X11 어댑터가 창을 띄우거나 포커스를 바꾼 뒤 `_NET_WM_PING`을 보내고, 앱이 답할 때까지(= 그 앞의 이벤트를 다 처리할 때까지) 기다린 다음 입력을 보내도록 고쳤다. 고친 뒤 1000회에서 거짓 실패 0. 핑을 지원하지 않는 앱은 100 ms를 기다린다.
 
 Windows의 SDL2에는 같은 동작이 없는 것으로 알고 있지만, Windows 실기에서 NFR-03을 돌려 확인해야 한다.
+
+## Windows 실기 결과 (2026-12-04, Windows 11 26200, 1920x1080 100% + 보조 모니터, Intel GPU)
+
+| 항목 | 결과 |
+|---|---|
+| 기본 흐름 (doctor → run NEW → approve → run PASS, `--bug` → FAIL) | ✅ |
+| CAP-01 WGC 캡처, Linux 베이스라인과 픽셀 비교 | ✅ (모서리 수정 후 0 px 차이) |
+| CAP-02 SDL2 software/D3D9/D3D11/D3D12/OpenGL, SDL3 software/D3D11/D3D12/Vulkan/OpenGL, 정적 링크 | ✅ 모두 같은 이미지 (프로세스가 실제로 해당 DLL을 로드한 것 확인) |
+| CAP-03 항상 위 창에 가려진 상태 캡처 (WGC, PrintWindow) | ✅ (screen 모드는 가린 창이 찍힘, 문서대로) |
+| STB-05 커서가 창 위에 있어도 이미지에 없음 (WGC, PrintWindow, BitBlt) | ✅ |
+| INP-01 보조 모니터(x=2100)에서 클릭/입력 | ✅ (음수 좌표 모니터 배치는 미확인) |
+| INP-02 한글/영문/숫자/기호 `type`, 한국어 IME 켜고 한글 모드에서 `type`과 `key` | ✅ 프리셋 화면과 0 px 차이 |
+| INP-03 다른 창이 포커스를 가져가도 입력이 대상에 감 | ✅ 방해 창 입력 0건 |
+| SCR-03/05 스크립트 타임아웃, 백그라운드 스크립트 프로세스 트리 정리 | ✅ |
+| CLI-04 콘솔 Ctrl+C | ✅ (수정 후) exit 2, 결과 저장, 남는 프로세스 없음 |
+| CLI-05 한글과 공백이 있는 경로 | ✅ (`vrt schedule`의 nightly.cmd는 수정 후) |
+| NFR-01 크래시 앱 → 해당 케이스만 error, WER 대화상자 안 남음 | ✅ |
+| NFR-02 멈춘 앱 강제 종료 후 다음 케이스 진행 | ✅ |
+| NFR-03 예제 3케이스 25회 반복 (100회 비교) | ✅ 거짓 실패 0 |
+| DPI 125/150%, 잠금 화면/절전, 작업 스케줄러 실제 등록 | 미확인 (시스템 설정 변경이 필요해 하지 않음) |
+
+Windows에서 찾아 고친 문제:
+
+1. 패키지에 든 Windows 픽스처 exe가 옛 소스로 빌드돼 `--log`, `--preset-text`, `--pos`, `--title`, `--crash-after`, `--hang-after`, `--grab-focus` 등이 없었다. Windows(MSYS2 mingw64)에서 다시 빌드.
+2. Windows 11 둥근 모서리 때문에 WGC 캡처의 아래 두 모서리 36 px가 검게 나오고, screen 캡처에서는 뒤 배경이 비쳤다. 어댑터가 대상 창에 `DWMWCP_DONOTROUND`를 설정 (`options.square_corners: false`로 끔).
+3. 항상 위 창이 클릭 지점을 가리면 클릭/휠이 그 창으로 갔다. 어댑터가 가려진 걸 감지하면 대상을 topmost로 올리고, 그래도 가려지면 가린 창 이름과 함께 오류를 낸다.
+4. 콘솔 Ctrl+C 시 어댑터가 같이 죽고, 앱이 어댑터의 stdout(RPC 파이프)을 물려받아 vrt가 60초 넘게 멈추고 앱이 남았다. 어댑터를 별도 프로세스 그룹으로 띄우고, 앱은 stdio를 null로, 어댑터가 죽으면 runner가 앱을 종료.
+5. `vrt schedule`이 만드는 nightly.cmd가 UTF-8인데 cmd.exe는 CP949로 읽어 한글 경로로 `cd`를 못 했다. `chcp 65001` 추가.

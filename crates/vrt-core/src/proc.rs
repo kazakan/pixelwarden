@@ -28,13 +28,30 @@ pub fn kill_tree(child: &mut Child) {
         let _ = std::process::Command::new("kill").args(["-KILL", "--", &format!("-{pid}")]).status();
     }
     #[cfg(windows)]
+    kill_pid_tree(pid);
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Kill a process we did not start ourselves (the app an adapter launched) and
+/// its descendants. On Unix only the process itself is killed: it may not lead
+/// its own process group.
+pub fn kill_pid_tree(pid: u32) {
+    #[cfg(unix)]
     {
-        let _ = std::process::Command::new("taskkill")
-            .args(["/T", "/F", "/PID", &pid.to_string()])
+        let _ = std::process::Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
 }

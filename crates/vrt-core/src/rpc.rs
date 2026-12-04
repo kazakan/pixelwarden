@@ -66,10 +66,12 @@ pub struct RpcAdapter {
 impl RpcAdapter {
     /// Start `program` and talk to it over stdio.
     pub fn spawn(name: &str, program: &Path, tmp_dir: &Path) -> Result<Self> {
-        let mut child = Command::new(program)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
+        let mut cmd = Command::new(program);
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+        // Ctrl+C goes to vrt only; vrt then closes the app and stops the adapter in order.
+        // (On Windows a console Ctrl+C otherwise kills the adapter at once and the app is left running.)
+        crate::proc::new_group(&mut cmd);
+        let mut child = cmd
             .spawn()
             .with_context(|| format!("starting adapter {}", program.display()))?;
         let stdin = child.stdin.take().unwrap();

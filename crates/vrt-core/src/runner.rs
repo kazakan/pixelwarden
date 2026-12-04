@@ -187,8 +187,14 @@ impl<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> Runner<'a, A, R> {
         for mut c in ctx.background.drain(..) {
             crate::proc::kill_tree(&mut c);
         }
-        let _ = adapter.close();
+        let closed = adapter.close().is_ok();
         let _ = adapter.shutdown();
+        // The adapter died (crash, Ctrl+C) before closing the app: don't leave it running.
+        if !closed {
+            if let Some(pid) = ctx.app_pid.take() {
+                crate::proc::kill_pid_tree(pid);
+            }
+        }
         let _ = std::fs::remove_dir_all(&tmp);
         r
     }
@@ -271,6 +277,7 @@ impl<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> Runner<'a, A, R> {
                 if let Some(pid) = info.pid {
                     ctx.vars.insert("pid".into(), pid.to_string());
                 }
+                ctx.app_pid = info.pid;
                 if let Some(w) = info.window {
                     ctx.vars.insert("window".into(), w.to_string());
                 }
@@ -282,6 +289,7 @@ impl<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> Runner<'a, A, R> {
             }
             Step::Close {} => {
                 adapter.close()?;
+                ctx.app_pid = None;
                 Ok(String::new())
             }
             Step::Wait { ms } => {
@@ -475,6 +483,8 @@ struct CaseCtx {
     checkpoints: Vec<CheckpointResult>,
     steps: Vec<StepLog>,
     background: Vec<Child>,
+    /// The app the adapter launched and has not closed yet.
+    app_pid: Option<u32>,
     env_key: Option<String>,
     env_problem: Option<String>,
     script_n: usize,
@@ -495,6 +505,7 @@ impl CaseCtx {
             checkpoints: vec![],
             steps: vec![],
             background: vec![],
+            app_pid: None,
             env_key: None,
             env_problem: None,
             script_n: 0,
