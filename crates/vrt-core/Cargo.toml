@@ -1,0 +1,19 @@
+[package]
+name = "vrt-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Core library of the VRT (visual regression test) system: case model, compare engine, storage, runner."
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+image.workspace = true
+sha2.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

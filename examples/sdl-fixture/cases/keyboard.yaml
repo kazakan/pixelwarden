@@ -1,0 +1,15 @@
+id: keyboard
+title: 키 입력과 텍스트 입력
+tags: [nightly]
+target: fixture
+steps:
+  - launch: {}
+  - wait_stable: { masks: [{ x: 610, y: 40, w: 30, h: 40 }] }
+  - key: { key: n, repeat: 2 }
+  - key: { key: left }
+  - type: { text: "hello" }
+  - scroll: { x: 200, y: 260, dy: 3 }
+  - capture:
+      name: after-input
+      masks: [{ x: 610, y: 40, w: 30, h: 40 }]
+  - close: {}

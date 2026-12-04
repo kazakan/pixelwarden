@@ -1,0 +1,16 @@
+[package]
+name = "vrt-adapter-mock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Simulated target for testing the VRT pipeline on any OS."
+
+[[bin]]
+name = "vrt-adapter-mock"
+path = "src/main.rs"
+
+[dependencies]
+vrt-core.workspace = true
+anyhow.workspace = true
+image.workspace = true
+serde_json.workspace = true

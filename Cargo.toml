@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/vrt-core",
+    "crates/vrt-cli",
+    "crates/vrt-adapter-mock",
+    "crates/vrt-adapter-windows",
+    "crates/vrt-adapter-x11",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+image = { version = "0.25", default-features = false, features = ["png"] }
+clap = { version = "4", features = ["derive"] }
+sha2 = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+tempfile = "3"
+vrt-core = { path = "crates/vrt-core" }

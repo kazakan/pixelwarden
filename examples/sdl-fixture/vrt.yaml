@@ -1,0 +1,36 @@
+# Example project: the SDL fixture app tested as a black box.
+# Build the fixture first (see fixtures/sdl/README.md).
+name: sdl-fixture
+
+env_key: "{os}-{screen}-{scale}"
+
+defaults:
+  threshold:
+    max_diff_ratio: 0.001
+  stabilize:
+    interval_ms: 100
+    stable_frames: 3
+    timeout_ms: 10000
+
+targets:
+  fixture:
+    adapter: windows
+    path: ../../fixtures/sdl/build-win-sdl2/vrt_fixture_sdl2.exe
+    args: [--udp, "47001", --blink]
+    window: { width: 640, height: 480, x: 50, y: 50 }
+    startup_timeout_ms: 15000
+    on:
+      linux:
+        adapter: x11
+        path: ../../fixtures/sdl/build-linux/vrt_fixture_sdl2
+
+  # Same app linked against SDL3 (Windows only).
+  fixture-sdl3:
+    adapter: windows
+    path: ../../fixtures/sdl/build-win-sdl3/vrt_fixture_sdl3.exe
+    args: [--udp, "47001", --blink]
+    window: { width: 640, height: 480, x: 50, y: 50 }
+
+suites:
+  nightly:
+    tags: [nightly]

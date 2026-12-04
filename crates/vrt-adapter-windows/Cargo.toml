@@ -1,0 +1,45 @@
+[package]
+name = "vrt-adapter-windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VRT adapter for Windows desktop apps (incl. SDL2/SDL3 binaries) as black boxes: Windows.Graphics.Capture + SendInput."
+
+[[bin]]
+name = "vrt-adapter-windows"
+path = "src/main.rs"
+
+[dependencies]
+vrt-core.workspace = true
+anyhow.workspace = true
+image.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.61"
+features = [
+    "Foundation",
+    "Graphics",
+    "Graphics_Capture",
+    "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11",
+    "Wdk_System_SystemServices",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps",
+    "Win32_System_Power",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+]

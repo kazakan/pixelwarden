@@ -1,0 +1,17 @@
+id: main-screen
+title: 시작 화면과 버튼 클릭
+tags: [smoke, nightly]
+target: fixture
+steps:
+  - launch: {}
+  # The intro animation runs for 0.5 s; capture waits until the screen is stable.
+  # The blinking cursor (top right) is masked, otherwise the screen never settles.
+  - capture:
+      name: start
+      masks: [{ x: 610, y: 40, w: 30, h: 40 }]
+  - click: { x: 140, y: 110 }
+  - capture:
+      name: button-clicked
+      region: { x: 0, y: 40, w: 300, h: 160 }
+      masks: [{ x: 610, y: 40, w: 30, h: 40 }]
+  - close: {}

@@ -1,0 +1,23 @@
+[package]
+name = "vrt-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VRT command line interface."
+
+[[bin]]
+name = "vrt"
+path = "src/main.rs"
+
+[dependencies]
+vrt-core.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+ctrlc = "3"
+image.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+serde.workspace = true
+serde_yaml.workspace = true

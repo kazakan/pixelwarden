@@ -1,0 +1,18 @@
+[package]
+name = "vrt-adapter-x11"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VRT adapter for Linux/X11 apps as black boxes (XGetImage + XTEST). Used to test SDL targets on Linux and in headless Xvfb."
+
+[[bin]]
+name = "vrt-adapter-x11"
+path = "src/main.rs"
+
+[dependencies]
+vrt-core.workspace = true
+anyhow.workspace = true
+image.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+x11rb = { version = "0.13", features = ["xtest", "composite"] }
