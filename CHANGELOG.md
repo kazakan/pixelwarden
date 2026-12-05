@@ -10,13 +10,17 @@ All notable changes to this project are documented here. The format follows
 - GitHub Actions: CI builds and tests on Linux (including the Xvfb system tests and
   the black-box e2e script) and on Windows for every push and pull request. Pushing
   a `vX.Y.Z` tag builds the Windows and Linux packages and publishes the GitHub Release.
+- Windows desktop system tests (`crates/vrt-cli/tests/windows_tc.rs`, opt-in with
+  `VRT_WIN_GUI_TESTS=1`) for the Windows-specific parts of the P0 cases; CI runs
+  them on the hosted Windows runner. See `docs/tc-status.md`.
 
 ### Fixed
 - The script/packet e2e test failed on Windows when `python3` was the Microsoft Store
   stub; it now uses whichever of `python3` or `python` works.
 - X11 adapter: launch sometimes failed with an X11 `GetGeometry` error when a window
   was destroyed while the adapter searched for the target (SDL3 does this at startup).
-  Windows that disappear during the search are now skipped.
+  Windows that disappear during the search are now skipped, and if the window found
+  first is destroyed while it is being focused and placed, launch looks for the new one.
 
 ## [0.1.1] - 2026-12-04
 

@@ -62,6 +62,34 @@ The first 1000 runs had 3 false failures (0.3 %). SDL2's X11 backend drops a cli
 
 The X11 adapter now sends `_NET_WM_PING` after mapping a window or changing focus and waits for the app to answer (that is, to process all earlier events) before sending input. After the fix: 0 false failures in 1000 runs. Apps that don't support the ping get a 100 ms wait.
 
+## Windows desktop tests in CI
+
+`crates/vrt-cli/tests/windows_tc.rs` automates the Windows-specific parts on a real desktop, and CI runs it on GitHub's hosted Windows runner (1024x768, no GPU) for every push and pull request:
+
+| Test | Covers |
+|---|---|
+| `win_example_project_flow` | NEW → approve → PASS, `--bug` → FAIL; start screen pixel-identical to the Linux baseline |
+| `win_cap_01_capture_backends` | WGC, PrintWindow and screen capture give the same 640x480 client area, no black corners, repeat passes |
+| `win_cap_02_renderers` | SDL2 software/D3D9/D3D11/D3D12, SDL3 software/D3D11/D3D12, static builds: same image, renderer really used (OpenGL and Vulkan need a GPU and run only on a real PC) |
+| `win_cap_03_occluded` | always-on-top window over the target: WGC and PrintWindow still capture the target, clicks still reach it |
+| `win_inp_02_text_input` | Latin, digits, symbols and Hangul through SendInput, identical to the preset text |
+| `win_inp_03_focus` | a window that grabs the foreground gets no input |
+| `win_stb_05_no_cursor` | no cursor in WGC, PrintWindow or screen captures |
+| `win_scr_03_05_process_tree` | timed-out and background scripts are killed with their child processes |
+| `win_cli_05_korean_path` | Hangul and spaces in the project path |
+| `win_nfr_01_crash_isolation` | a crashing app fails only its case, no WER process left |
+| `win_nfr_02_hung_app` | a hung app is killed and the next case runs |
+| `win_inspect_sdl_linking` | `vrt inspect` tells dynamic from static SDL2/SDL3 |
+
+They take over the desktop, so they only run with `VRT_WIN_GUI_TESTS=1`:
+
+```powershell
+bash scripts/build-win-fixtures.sh   # in an MSYS2 MinGW64 shell, once
+$env:VRT_WIN_GUI_TESTS = "1"; cargo test -p vrt-cli --test windows_tc -- --test-threads=1
+```
+
+Still by hand only: multi-monitor and IME (needs a second monitor and the Korean IME), console Ctrl+C, DPI scaling, lock screen/sleep.
+
 ## Windows results (2026-12-04, Windows 11 build 26200, 1920x1080 at 100 % plus a second monitor, Intel GPU)
 
 | Item | Result |

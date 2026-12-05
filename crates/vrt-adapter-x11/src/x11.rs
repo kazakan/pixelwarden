@@ -7,7 +7,7 @@ use vrt_core::adapter::{Adapter, Capabilities, EnvInfo, InputAction, LaunchSpec,
 use vrt_core::model::{MouseButton, Rect};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
-    AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, EventMask, ImageFormat, MapState, Window, BUTTON_PRESS_EVENT,
+    AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, EventMask, GetGeometryReply, ImageFormat, MapState, Window, BUTTON_PRESS_EVENT,
     BUTTON_RELEASE_EVENT, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, MOTION_NOTIFY_EVENT,
 };
 use x11rb::protocol::composite::{ConnectionExt as _, Redirect};
@@ -156,6 +156,27 @@ impl X11Adapter {
             }
         }
         Ok(None)
+    }
+
+    /// Focus, redirect and place the window found at launch; returns its geometry.
+    fn prepare(&mut self, w: Window, spec: &LaunchSpec) -> Result<GetGeometryReply> {
+        self.win = Some(w);
+        // Focus now, and wait until the app has handled it, so the first
+        // click isn't taken for a focus click. SDL focuses its own window when
+        // it maps it, so settle even when the focus is already there.
+        self.focus(w)?;
+        self.settle(w)?;
+        if self.composite {
+            // Automatic redirection keeps the window's content in an offscreen pixmap.
+            let _ = self.conn.composite_redirect_window(w, Redirect::AUTOMATIC);
+            self.conn.flush()?;
+        }
+        if let Some(ws) = spec.window {
+            self.conn.configure_window(w, &ConfigureWindowAux::new().x(ws.x).y(ws.y).width(ws.width).height(ws.height))?;
+            self.conn.flush()?;
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        Ok(self.conn.get_geometry(w)?.reply()?)
     }
 
     fn win(&self) -> Result<Window> {
@@ -367,38 +388,33 @@ impl Adapter for X11Adapter {
         };
         let by_pid = if spec.window_title.is_some() { None } else { pid };
         let t0 = Instant::now();
-        let w = loop {
-            if let Some(w) = self.find(by_pid, spec.window_title.as_deref())? {
-                break w;
-            }
-            if let Some(c) = &mut self.child {
-                if let Some(st) = c.try_wait()? {
-                    self.child = None;
-                    bail!("target exited during startup with {st}");
+        let (w, g) = loop {
+            let w = loop {
+                if let Some(w) = self.find(by_pid, spec.window_title.as_deref())? {
+                    break w;
                 }
+                if let Some(c) = &mut self.child {
+                    if let Some(st) = c.try_wait()? {
+                        self.child = None;
+                        bail!("target exited during startup with {st}");
+                    }
+                }
+                if t0.elapsed() > Duration::from_millis(spec.startup_timeout_ms) {
+                    bail!("no window appeared within {} ms", spec.startup_timeout_ms);
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            };
+            // SDL3 can destroy its first window and map a new one right after
+            // start (e.g. when the renderer needs a different visual). If the
+            // window we found is gone, look for the new one.
+            match self.prepare(w, spec) {
+                Ok(g) => break (w, g),
+                Err(_) if self.conn.get_window_attributes(w)?.reply().is_err() && t0.elapsed() < Duration::from_millis(spec.startup_timeout_ms) => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Err(e) => return Err(e),
             }
-            if t0.elapsed() > Duration::from_millis(spec.startup_timeout_ms) {
-                bail!("no window appeared within {} ms", spec.startup_timeout_ms);
-            }
-            std::thread::sleep(Duration::from_millis(100));
         };
-        self.win = Some(w);
-        // Focus now, and wait until the app has handled it, so the first
-        // click isn't taken for a focus click. SDL focuses its own window when
-        // it maps it, so settle even when the focus is already there.
-        self.focus(w)?;
-        self.settle(w)?;
-        if self.composite {
-            // Automatic redirection keeps the window's content in an offscreen pixmap.
-            let _ = self.conn.composite_redirect_window(w, Redirect::AUTOMATIC);
-            self.conn.flush()?;
-        }
-        if let Some(ws) = spec.window {
-            self.conn.configure_window(w, &ConfigureWindowAux::new().x(ws.x).y(ws.y).width(ws.width).height(ws.height))?;
-            self.conn.flush()?;
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        let g = self.conn.get_geometry(w)?.reply()?;
         let mut details = BTreeMap::new();
         details.insert("window".into(), format!("0x{w:x}"));
         Ok(SessionInfo { pid, window: Some(w as u64), title: self.title(w), width: g.width as u32, height: g.height as u32, dpi: 96, details })
