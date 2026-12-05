@@ -142,7 +142,7 @@ impl<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> Runner<'a, A, R> {
             }
             (self.on_event)(&RunEvent::CaseStarted { case_id: case.id.clone(), title: case.title.clone() });
             let base_th = project.defaults.threshold.overlay(&suite_th);
-            let mut ctx = CaseCtx::new(&run_id, case, self.results.run_dir(&run_id));
+            let mut ctx = CaseCtx::new(&run_id, &case.id, &case.vars, self.results.run_dir(&run_id));
             let result = self.run_case(&project, case, &base_th, &mut ctx);
             let (verdict, error) = match &result {
                 Ok(()) => (ctx.checkpoints.iter().map(|c| c.verdict).max().unwrap_or(Verdict::Pass), None),
@@ -462,27 +462,27 @@ impl<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> Runner<'a, A, R> {
     }
 }
 
-struct CaseCtx {
-    run_id: String,
-    run_dir: PathBuf,
+pub(crate) struct CaseCtx {
+    pub(crate) run_id: String,
+    pub(crate) run_dir: PathBuf,
     started: Instant,
-    vars: BTreeMap<String, String>,
+    pub(crate) vars: BTreeMap<String, String>,
     checkpoints: Vec<CheckpointResult>,
     steps: Vec<StepLog>,
-    background: Vec<Child>,
+    pub(crate) background: Vec<Child>,
     /// The app the adapter launched and has not closed yet.
-    app_pid: Option<u32>,
+    pub(crate) app_pid: Option<u32>,
     env_key: Option<String>,
     env_problem: Option<String>,
-    script_n: usize,
+    pub(crate) script_n: usize,
 }
 
 impl CaseCtx {
-    fn new(run_id: &str, case: &Case, run_dir: PathBuf) -> Self {
-        let mut vars = case.vars.clone();
+    pub(crate) fn new(run_id: &str, case_id: &str, case_vars: &BTreeMap<String, String>, run_dir: PathBuf) -> Self {
+        let mut vars = case_vars.clone();
         vars.insert("run_id".into(), run_id.into());
-        vars.insert("case_id".into(), case.id.clone());
-        let artifacts = run_dir.join(&case.id);
+        vars.insert("case_id".into(), case_id.into());
+        let artifacts = run_dir.join(case_id);
         vars.insert("artifact_dir".into(), artifacts.display().to_string());
         CaseCtx {
             run_id: run_id.into(),
@@ -523,7 +523,7 @@ pub fn launch_spec(t: &Target, root: &Path) -> LaunchSpec {
     }
 }
 
-fn run_script(project: &Project, root: &Path, ctx: &mut CaseCtx, sc: &ScriptStep) -> Result<String> {
+pub(crate) fn run_script(project: &Project, root: &Path, ctx: &mut CaseCtx, sc: &ScriptStep) -> Result<String> {
     let args: Vec<String> = sc.run.iter().map(|a| expand(a, &ctx.vars).map_err(|e| anyhow!(e))).collect::<Result<_>>()?;
     let program = {
         let p = &args[0];
@@ -604,7 +604,7 @@ fn run_script(project: &Project, root: &Path, ctx: &mut CaseCtx, sc: &ScriptStep
     Ok(msg)
 }
 
-fn send_packet(ctx: &CaseCtx, p: &PacketStep) -> Result<String> {
+pub(crate) fn send_packet(ctx: &CaseCtx, p: &PacketStep) -> Result<String> {
     let resolved = PacketStep {
         to: expand(&p.to, &ctx.vars).map_err(|e| anyhow!(e))?,
         hex: p.hex.as_ref().map(|h| expand(h, &ctx.vars)).transpose().map_err(|e| anyhow!(e))?,

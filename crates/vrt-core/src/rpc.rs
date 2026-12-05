@@ -5,13 +5,15 @@
 //!
 //! Methods: `capabilities`, `environment`, `launch` (LaunchSpec),
 //! `capture` (`{"region": Rect|null, "out": "<png path>"}` → `{"width", "height"}`),
-//! `input` (InputAction), `close`, `shutdown`.
+//! `input` (InputAction), `close`, `shutdown`, and optionally (when
+//! `capabilities.record` is true) `record_start`, `record_poll` and
+//! `record_stop`, which return arrays of `RecordedEvent`.
 //!
 //! Captured images are exchanged as PNG files whose path the core chooses,
 //! which keeps the protocol text-only and easy to implement in any language.
 //! Adapters log to stderr; stdout is reserved for responses.
 
-use crate::adapter::{Adapter, Capabilities, EnvInfo, InputAction, LaunchSpec, SessionInfo};
+use crate::adapter::{Adapter, Capabilities, EnvInfo, InputAction, LaunchSpec, RecordedEvent, SessionInfo};
 use crate::model::Rect;
 use anyhow::{anyhow, bail, Context, Result};
 use image::RgbaImage;
@@ -176,6 +178,16 @@ impl Adapter for RpcAdapter {
         self.call("close", Value::Null, self.call_timeout)?;
         Ok(())
     }
+    fn record_start(&mut self) -> Result<()> {
+        self.call("record_start", Value::Null, self.call_timeout)?;
+        Ok(())
+    }
+    fn record_poll(&mut self) -> Result<Vec<RecordedEvent>> {
+        Ok(serde_json::from_value(self.call("record_poll", Value::Null, self.call_timeout)?)?)
+    }
+    fn record_stop(&mut self) -> Result<Vec<RecordedEvent>> {
+        Ok(serde_json::from_value(self.call("record_stop", Value::Null, self.call_timeout)?)?)
+    }
     fn shutdown(&mut self) -> Result<()> {
         let _ = self.call("shutdown", Value::Null, Duration::from_secs(5));
         for _ in 0..50 {
@@ -250,6 +262,12 @@ fn dispatch<A: Adapter>(a: &mut A, method: &str, params: Value) -> Result<Value>
             a.close()?;
             Value::Null
         }
+        "record_start" => {
+            a.record_start()?;
+            Value::Null
+        }
+        "record_poll" => serde_json::to_value(a.record_poll()?)?,
+        "record_stop" => serde_json::to_value(a.record_stop()?)?,
         "shutdown" => {
             a.close()?;
             a.shutdown()?;

@@ -71,6 +71,7 @@ pub struct WinAdapter {
     warned_fallback: bool,
     /// We made the target topmost so that a covering window can't take its mouse input.
     topmost: bool,
+    recorder: Option<crate::rec::Recorder>,
 }
 
 impl WinAdapter {
@@ -82,7 +83,7 @@ impl WinAdapter {
             // Keep the machine and display awake while the adapter runs (nightly runs).
             SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
         }
-        Ok(WinAdapter { hwnd: None, child: None, backend: Backend::Auto, input_delay: Duration::from_millis(30), warned_fallback: false, topmost: false })
+        Ok(WinAdapter { hwnd: None, child: None, backend: Backend::Auto, input_delay: Duration::from_millis(30), warned_fallback: false, topmost: false, recorder: None })
     }
 
     fn hwnd(&self) -> Result<HWND> {
@@ -561,7 +562,9 @@ impl Adapter for WinAdapter {
             notes: vec![
                 "capture: Windows.Graphics.Capture (options.capture: auto|wgc|printwindow|screen)".into(),
                 "input: SendInput (virtual key + scan code)".into(),
+                "record: low-level mouse and keyboard hooks".into(),
             ],
+            record: true,
         })
     }
 
@@ -756,7 +759,28 @@ impl Adapter for WinAdapter {
         Ok(())
     }
 
+    fn record_start(&mut self) -> Result<()> {
+        let h = self.hwnd()?;
+        if let Some(r) = self.recorder.take() {
+            r.stop();
+        }
+        self.focus(h);
+        self.recorder = Some(crate::rec::Recorder::start(h)?);
+        Ok(())
+    }
+
+    fn record_poll(&mut self) -> Result<Vec<vrt_core::adapter::RecordedEvent>> {
+        Ok(self.recorder.as_ref().map(|r| r.poll()).unwrap_or_default())
+    }
+
+    fn record_stop(&mut self) -> Result<Vec<vrt_core::adapter::RecordedEvent>> {
+        Ok(self.recorder.take().map(|r| r.stop()).unwrap_or_default())
+    }
+
     fn close(&mut self) -> Result<()> {
+        if let Some(r) = self.recorder.take() {
+            r.stop();
+        }
         if let Some(h) = self.hwnd.take() {
             if std::mem::take(&mut self.topmost) && unsafe { IsWindow(Some(h)) }.as_bool() {
                 unsafe {

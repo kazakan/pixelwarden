@@ -76,6 +76,51 @@ pub fn named(name: &str) -> Option<Vk> {
     })
 }
 
+/// The key name for a virtual-key code, as `named` accepts it (used when
+/// recording). Modifiers come back as `ctrl`, `shift`, `alt`, `win`.
+pub fn name_of(code: u16) -> Option<String> {
+    let s = match code {
+        0x10 | 0xA0 | 0xA1 => "shift",
+        0x11 | 0xA2 | 0xA3 => "ctrl",
+        0x12 | 0xA4 | 0xA5 => "alt",
+        0x5B | 0x5C => "win",
+        0x0D => "enter",
+        0x1B => "esc",
+        0x09 => "tab",
+        0x20 => "space",
+        0x08 => "backspace",
+        0x2E => "delete",
+        0x2D => "insert",
+        0x24 => "home",
+        0x23 => "end",
+        0x21 => "pageup",
+        0x22 => "pagedown",
+        0x25 => "left",
+        0x26 => "up",
+        0x27 => "right",
+        0x28 => "down",
+        0x14 => "capslock",
+        0x2C => "printscreen",
+        0x13 => "pause",
+        0xBD => "minus",
+        0xBB => "plus",
+        0xBC => "comma",
+        0xBE => "period",
+        0xBF => "slash",
+        0xBA => "semicolon",
+        0xDE => "quote",
+        0xC0 => "backquote",
+        0xDB => "lbracket",
+        0xDD => "rbracket",
+        0xDC => "backslash",
+        0x60..=0x69 => return Some(format!("numpad{}", code - 0x60)),
+        0x70..=0x87 => return Some(format!("f{}", code - 0x70 + 1)),
+        0x30..=0x39 | 0x41..=0x5A => return Some(((code as u8) as char).to_ascii_lowercase().to_string()),
+        _ => return None,
+    };
+    Some(s.into())
+}
+
 /// `ctrl+shift+s` -> [ctrl, shift, s]. The last element is the main key.
 /// A literal `+` key is written `plus`.
 pub fn parse_chord(chord: &str) -> Result<Vec<Vk>, String> {
@@ -100,5 +145,18 @@ mod tests {
         assert!(parse_chord("ctrl+").is_err());
         assert!(parse_chord("hyper").is_err());
         assert!(parse_chord("f25").is_err());
+    }
+
+    #[test]
+    fn names_round_trip() {
+        for code in 0u16..=0xFF {
+            if let Some(n) = name_of(code) {
+                let back = named(&n).unwrap_or_else(|| panic!("{n}"));
+                assert_eq!(name_of(back.code), Some(n));
+            }
+        }
+        assert_eq!(name_of(0x41).as_deref(), Some("a"));
+        assert_eq!(name_of(0x74).as_deref(), Some("f5"));
+        assert_eq!(name_of(0xFF), None);
     }
 }

@@ -368,17 +368,17 @@ pub enum Step {
     },
     /// Wait until the screen stops changing.
     WaitStable {
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         stabilize: Option<Stabilize>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         masks: Vec<Rect>,
     },
     Click {
         x: i32,
         y: i32,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "is_default")]
         button: MouseButton,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "is_default")]
         double: bool,
     },
     MouseMove {
@@ -388,22 +388,22 @@ pub enum Step {
     Drag {
         from: [i32; 2],
         to: [i32; 2],
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "is_default")]
         button: MouseButton,
     },
     Scroll {
         x: i32,
         y: i32,
         /// Wheel notches, positive = up.
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "is_default")]
         dy: i32,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "is_default")]
         dx: i32,
     },
     /// Key chord like `enter`, `ctrl+s`, `alt+f4`, `a`.
     Key {
         key: String,
-        #[serde(default = "one")]
+        #[serde(default = "one", skip_serializing_if = "is_one")]
         repeat: u32,
     },
     /// Type unicode text.
@@ -422,6 +422,10 @@ pub enum Step {
 
 fn one() -> u32 {
     1
+}
+
+fn is_one(n: &u32) -> bool {
+    *n == 1
 }
 
 impl Step {

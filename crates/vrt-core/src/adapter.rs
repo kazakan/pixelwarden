@@ -24,6 +24,48 @@ pub struct Capabilities {
     /// Free-form notes, e.g. which capture backend is in use.
     #[serde(default)]
     pub notes: Vec<String>,
+    /// Can record what the user does in the target window (`record_*` methods).
+    #[serde(default)]
+    pub record: bool,
+}
+
+/// A raw input event recorded in the target window, in client coordinates.
+/// `t` is milliseconds since `record_start`. [`crate::record::to_steps`]
+/// turns a list of them into case steps.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RecordedEvent {
+    MouseDown { t: u64, x: i32, y: i32, button: MouseButton },
+    MouseUp { t: u64, x: i32, y: i32, button: MouseButton },
+    /// Wheel notches, positive = up / right.
+    Wheel {
+        t: u64,
+        x: i32,
+        y: i32,
+        #[serde(default)]
+        dx: i32,
+        #[serde(default)]
+        dy: i32,
+    },
+    /// A key press. `key` is the key name as in a `key` step (`a`, `enter`, `f5`);
+    /// `mods` the held modifiers (`ctrl`, `alt`, `shift`, `win`); `text` the
+    /// character it typed, if any.
+    Key {
+        t: u64,
+        key: String,
+        #[serde(default)]
+        mods: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+}
+
+impl RecordedEvent {
+    pub fn t(&self) -> u64 {
+        match self {
+            RecordedEvent::MouseDown { t, .. } | RecordedEvent::MouseUp { t, .. } | RecordedEvent::Wheel { t, .. } | RecordedEvent::Key { t, .. } => *t,
+        }
+    }
 }
 
 impl Capabilities {
@@ -126,6 +168,19 @@ pub trait Adapter {
     /// Stop the adapter itself.
     fn shutdown(&mut self) -> anyhow::Result<()> {
         Ok(())
+    }
+    /// Start recording the user's mouse and keyboard input in the target window.
+    /// Input the adapter sends itself is not recorded.
+    fn record_start(&mut self) -> anyhow::Result<()> {
+        anyhow::bail!("this adapter cannot record input")
+    }
+    /// Events recorded since the last call.
+    fn record_poll(&mut self) -> anyhow::Result<Vec<RecordedEvent>> {
+        anyhow::bail!("this adapter cannot record input")
+    }
+    /// Stop recording; returns the events not polled yet.
+    fn record_stop(&mut self) -> anyhow::Result<Vec<RecordedEvent>> {
+        anyhow::bail!("this adapter cannot record input")
     }
 }
 
