@@ -47,12 +47,39 @@ suites:
     threshold: { max_diff_ratio: 0.002 }
 ```
 
+## Suites in suites/
+
+A suite can also be a file `suites/<name>.yaml` with the same fields as under `suites:` plus a description. `vrt suite` and the desktop app create and change only these files, so `vrt.yaml` and its comments are never rewritten. A name may not be used in both places.
+
+```yaml
+# suites/smoke.yaml
+description: quick checks before a merge
+tags: [smoke]
+cases: [login-ok]
+threshold: { max_diff_ratio: 0.002 }   # (optional)
+```
+
 ## Cases (cases/**/*.yaml)
+
+Folders under `cases/` are groups: `cases/login/ok.yaml` is in group `login`, `cases/a/b/c.yaml` in `a/b`. The file name does not have to match the id, but `vrt case new`, `rename` and `cp` name files `<id>.yaml`.
+
+`status` decides whether a case runs by default: `draft` and `disabled` cases are skipped by `vrt run` without case ids, by `--tag` and by `--suite`, and run only when named by id (`vrt run my-case`). `vrt case new` creates cases as `draft`.
+
+Commands that change fields (`vrt case set`, `tag`, `rename`, and the details form in the app) rewrite the file from the parsed case, which drops YAML comments. Editing the YAML text in the app, or in an editor, keeps them.
+
 
 ```yaml
 id: main-menu                 # letters, digits, - _ . only
 title: Main menu
-tags: [smoke, nightly]
+description: |                # (optional) what the case checks and why
+  Opens the game and checks the main menu before and after a click.
+tags: [smoke, nightly]        # no spaces or commas inside a tag
+priority: p1                  # (optional) p0 | p1 | p2 | p3
+status: active                # (optional) active (default) | draft | disabled
+owner: qa-team                # (optional)
+meta:                         # (optional) free key/value metadata
+  requirement: REQ-12
+  ticket: BUG-301
 target: game
 vars: { user: qa }            # used as ${user}
 steps:
@@ -96,6 +123,7 @@ steps:
 | pass | within the threshold |
 | fail | over the threshold, or the size differs |
 | new | no baseline for this environment key → `vrt approve` |
+| unstable | the screen never stopped changing (mask the animation) |
 | error | the run failed (app, adapter, script, screen lock) |
 
 ### Mouse input on Windows

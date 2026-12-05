@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>pixelwarden</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo"></span>pixelwarden</div>
+    <nav class="tabs" id="tabs">
+      <button data-tab="cases" class="active">Cases</button>
+      <button data-tab="suites">Suites</button>
+      <button data-tab="runs">Runs</button>
+    </nav>
+    <div class="project" id="projectLabel" title="">No project</div>
+    <div class="top-actions">
+      <button id="btnOpen" class="ghost">Open…</button>
+      <button id="btnReveal" class="ghost" title="Open the project folder">Folder</button>
+      <button id="btnReload" class="ghost" title="Reload from disk (F5)">Reload</button>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Welcome: no project yet -->
+    <section id="welcome" class="view welcome">
+      <div class="welcome-box">
+        <h1>pixelwarden</h1>
+        <p>Open a project folder (one that contains <code>vrt.yaml</code>) or create a new one.</p>
+        <div class="row">
+          <button id="wOpen" class="primary">Open project…</button>
+          <button id="wInit">New project…</button>
+        </div>
+        <h3>Recent</h3>
+        <ul id="recentList" class="recent"></ul>
+      </div>
+    </section>
+
+    <!-- Cases -->
+    <section id="view-cases" class="view hidden">
+      <aside class="side">
+        <div class="side-head">Groups <button id="btnNewGroup" class="tiny" title="New group">+</button></div>
+        <ul id="groupList" class="tree"></ul>
+        <div class="side-head">Tags</div>
+        <div id="tagList" class="chips"></div>
+      </aside>
+      <div class="center">
+        <div class="toolbar">
+          <input id="fText" type="search" placeholder="Search id, title, owner, metadata…">
+          <select id="fStatus"><option value="">Any status</option><option>active</option><option>draft</option><option>disabled</option></select>
+          <select id="fPriority"><option value="">Any priority</option><option>p0</option><option>p1</option><option>p2</option><option>p3</option></select>
+          <select id="fLast"><option value="">Any result</option><option>pass</option><option>fail</option><option>new</option><option>unstable</option><option>error</option><option value="none">never run</option></select>
+          <span class="spacer"></span>
+          <button id="btnNewCase" class="primary">New case</button>
+        </div>
+        <div class="bulk hidden" id="bulkBar">
+          <span id="bulkCount"></span>
+          <button data-bulk="run">Run</button>
+          <button data-bulk="tag">Add tag</button>
+          <button data-bulk="untag">Remove tag</button>
+          <button data-bulk="move">Move to group</button>
+          <button data-bulk="status">Set status</button>
+          <button data-bulk="delete" class="danger">Delete</button>
+          <button data-bulk="clear" class="ghost">Clear</button>
+        </div>
+        <div class="table-wrap">
+          <table class="grid" id="caseTable">
+            <thead><tr>
+              <th class="chk"><input type="checkbox" id="chkAll"></th>
+              <th data-sort="id">Id</th><th data-sort="title">Title</th><th data-sort="group">Group</th>
+              <th>Tags</th><th data-sort="priority">Pri</th><th data-sort="status">Status</th><th data-sort="last">Last result</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="foot" id="caseCount"></div>
+      </div>
+      <aside class="detail" id="caseDetail">
+        <div class="empty">Select a case</div>
+      </aside>
+    </section>
+
+    <!-- Suites -->
+    <section id="view-suites" class="view hidden">
+      <aside class="side">
+        <div class="side-head">Suites <button id="btnNewSuite" class="tiny" title="New suite">+</button></div>
+        <ul id="suiteList" class="tree"></ul>
+      </aside>
+      <div class="center pad" id="suiteEditor"><div class="empty">Select or create a suite</div></div>
+    </section>
+
+    <!-- Runs and diff review -->
+    <section id="view-runs" class="view hidden">
+      <aside class="side wide">
+        <div class="side-head">Runs <button id="btnRunAll" class="tiny" title="Run all active cases">▶ all</button></div>
+        <ul id="runList" class="runs"></ul>
+      </aside>
+      <div class="center" id="runDetail"><div class="empty">Select a run</div></div>
+    </section>
+  </main>
+
+  <!-- Live run log -->
+  <div id="runBar" class="runbar hidden">
+    <div class="runbar-head">
+      <span class="spinner"></span><strong id="runTitle">Running…</strong>
+      <span id="runProgress"></span>
+      <span class="spacer"></span>
+      <button id="btnLog" class="ghost">Log</button>
+      <button id="btnCancel" class="danger">Cancel</button>
+    </div>
+    <pre id="runLog" class="runlog hidden"></pre>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <div id="modal" class="modal hidden"><div class="modal-box" id="modalBox"></div></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

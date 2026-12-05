@@ -3,6 +3,19 @@
 //! failure or cancel.
 
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static HIDE_CONSOLES: AtomicBool = AtomicBool::new(false);
+
+/// Start console children (adapters, scripts) without a console window.
+/// The GUI turns this on: it has no console of its own, so each console
+/// child would otherwise open a window. No effect outside Windows.
+pub fn hide_child_consoles(on: bool) {
+    HIDE_CONSOLES.store(on, Ordering::SeqCst);
+}
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Put the command in a new process group (Unix) / process group + no console
 /// signal inheritance (Windows).
@@ -16,7 +29,8 @@ pub fn new_group(cmd: &mut Command) {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
+        let hide = if HIDE_CONSOLES.load(Ordering::SeqCst) { CREATE_NO_WINDOW } else { 0 };
+        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | hide);
     }
 }
 
@@ -47,7 +61,9 @@ pub fn kill_pid_tree(pid: u32) {
     }
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
         let _ = std::process::Command::new("taskkill")
+            .creation_flags(CREATE_NO_WINDOW)
             .args(["/T", "/F", "/PID", &pid.to_string()])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())

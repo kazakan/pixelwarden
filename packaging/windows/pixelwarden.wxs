@@ -1,7 +1,8 @@
 <!--
   Per-user MSI for pixelwarden (WiX Toolset v5). Installs the Windows package
   folder to %LOCALAPPDATA%\Programs\pixelwarden and adds its bin folder to the
-  user PATH: the same place and PATH entry as install.ps1, so either can
+  user PATH, with a Start menu entry for the desktop app: the same place,
+  PATH entry and shortcut as install.ps1, so either can
   update or remove what the other installed. No admin rights needed.
   Built by scripts/build-msi.ps1.
 -->
@@ -12,7 +13,7 @@
            UpgradeCode="6F0C1A7E-3B52-4C1D-9E7A-2D8B5F41C9A3"
            Scope="perUser"
            Compressed="yes">
-    <SummaryInformation Description="pixelwarden $(var.Version): visual regression testing (vrt CLI and adapters)" />
+    <SummaryInformation Description="pixelwarden $(var.Version): visual regression testing (vrt CLI, desktop app and adapters)" />
     <MajorUpgrade AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="A newer version of pixelwarden is already installed." />
     <MediaTemplate EmbedCab="yes" />
@@ -40,9 +41,19 @@
       <RemoveFolder Id="RemoveProgramsDir" Directory="ProgramsDir" On="uninstall" />
     </Component>
 
+    <!-- Start menu entry for the desktop app, same name as the one install.ps1 creates. -->
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcut" Guid="3D9A51C2-7E84-4B0F-A6C1-58E2F9D4B7A1">
+        <Shortcut Id="GuiShortcut" Name="pixelwarden" Description="pixelwarden: test cases, runs and diff review"
+                  Target="[BINDIR]pixelwarden-gui.exe" WorkingDirectory="BINDIR" />
+        <RegistryValue Root="HKCU" Key="Software\pixelwarden" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
     <Feature Id="Main" Title="pixelwarden" Level="1">
       <ComponentGroupRef Id="PackageFiles" />
       <ComponentRef Id="UserPath" />
+      <ComponentRef Id="StartMenuShortcut" />
     </Feature>
   </Package>
 </Wix>

@@ -78,9 +78,13 @@ pub fn select_cases(project: &Project, all: Vec<Case>, sel: &Selection) -> Resul
         }
     }
     let everything = want_ids.is_empty() && want_tags.is_empty();
+    // Draft and disabled cases only run when named by id on the command line
+    // (or picked in the GUI), not when they come in through "all", a tag or a suite.
     let picked = all
         .into_iter()
-        .filter(|c| everything || want_ids.contains(&c.id) || c.tags.iter().any(|t| want_tags.contains(t)))
+        .filter(|c| {
+            sel.cases.contains(&c.id) || (c.status.is_active() && (everything || want_ids.contains(&c.id) || c.tags.iter().any(|t| want_tags.contains(t))))
+        })
         .collect();
     Ok((picked, th))
 }
@@ -127,6 +131,7 @@ impl<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> Runner<'a, A, R> {
             cases: vec![],
             summary: Default::default(),
             aborted: None,
+            selection: Some(crate::result::RunSelection { cases: sel.cases.clone(), tags: sel.tags.clone(), suite: sel.suite.clone() }),
         };
         for case in &cases {
             if crate::cancel::is_cancelled() {
@@ -199,22 +204,11 @@ impl<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> Runner<'a, A, R> {
         r
     }
 
-    fn run_steps(
-        &mut self,
-        project: &Project,
-        case: &Case,
-        target: &Target,
-        base_th: &Threshold,
-        adapter: &mut dyn Adapter,
-        ctx: &mut CaseCtx,
-    ) -> Result<()> {
+    fn run_steps(&mut self, project: &Project, case: &Case, target: &Target, base_th: &Threshold, adapter: &mut dyn Adapter, ctx: &mut CaseCtx) -> Result<()> {
         let caps = adapter.capabilities().context("adapter capabilities")?;
         let unsupported = unsupported_steps(case, &caps);
         if !unsupported.is_empty() {
-            bail!(
-                "unsupported steps: {}",
-                unsupported.iter().map(|(i, m)| format!("step {}: {m}", i + 1)).collect::<Vec<_>>().join("; ")
-            );
+            bail!("unsupported steps: {}", unsupported.iter().map(|(i, m)| format!("step {}: {m}", i + 1)).collect::<Vec<_>>().join("; "));
         }
         let env = adapter.environment().context("adapter environment")?;
         if !env.problems.is_empty() {
@@ -240,14 +234,7 @@ impl<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> Runner<'a, A, R> {
                 Err(e) => (false, format!("{e:#}")),
             };
             let log = StepLog { index: i, kind: step.kind().into(), ok, message: message.clone(), duration_ms: t0.elapsed().as_millis() as u64 };
-            (self.on_event)(&RunEvent::StepFinished {
-                case_id: case.id.clone(),
-                index: i,
-                kind: log.kind.clone(),
-                ok,
-                message,
-                duration_ms: log.duration_ms,
-            });
+            (self.on_event)(&RunEvent::StepFinished { case_id: case.id.clone(), index: i, kind: log.kind.clone(), ok, message, duration_ms: log.duration_ms });
             ctx.steps.push(log);
             if let Err(e) = r {
                 return Err(e.context(format!("step {} ({})", i + 1, step.kind())));
@@ -562,22 +549,12 @@ fn run_script(project: &Project, root: &Path, ctx: &mut CaseCtx, sc: &ScriptStep
     let log_path = artifact_dir.join(format!("script-{}.log", ctx.script_n));
     if sc.background {
         let log = std::fs::File::create(&log_path)?;
-        let child = cmd
-            .stdin(Stdio::null())
-            .stdout(log.try_clone()?)
-            .stderr(log)
-            .spawn()
-            .with_context(|| format!("starting {program}"))?;
+        let child = cmd.stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log).spawn().with_context(|| format!("starting {program}"))?;
         let pid = child.id();
         ctx.background.push(child);
         return Ok(format!("started in background (pid {pid})"));
     }
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .with_context(|| format!("starting {program}"))?;
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().with_context(|| format!("starting {program}"))?;
     let mut so = child.stdout.take().unwrap();
     let mut se = child.stderr.take().unwrap();
     let t_out = std::thread::spawn(move || {
@@ -636,12 +613,8 @@ fn send_packet(ctx: &CaseCtx, p: &PacketStep) -> Result<String> {
     };
     let payload = resolved.payload().map_err(|e| anyhow!(e))?;
     use std::net::ToSocketAddrs;
-    let addr = resolved
-        .to
-        .to_socket_addrs()
-        .with_context(|| format!("resolving {}", resolved.to))?
-        .next()
-        .ok_or_else(|| anyhow!("no address for {}", resolved.to))?;
+    let addr =
+        resolved.to.to_socket_addrs().with_context(|| format!("resolving {}", resolved.to))?.next().ok_or_else(|| anyhow!("no address for {}", resolved.to))?;
     match p.proto {
         Proto::Udp => {
             let bind = if addr.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
@@ -674,4 +647,23 @@ pub fn hostname() -> String {
         .ok()
         .or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_string()))
         .unwrap_or_else(|| "unknown".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn draft_and_disabled_cases_run_only_when_named() {
+        let project: Project = serde_yaml::from_str("name: p\ntargets: {app: {adapter: mock}}\nsuites: {s: {tags: [t], cases: [d]}}\n").unwrap();
+        let mk = |id: &str, status: &str| -> Case {
+            serde_yaml::from_str(&format!("id: {id}\ntags: [t]\nstatus: {status}\ntarget: app\nsteps: [{{launch: {{}}}}]\n")).unwrap()
+        };
+        let all = vec![mk("a", "active"), mk("d", "draft"), mk("x", "disabled")];
+        let ids = |sel: Selection| select_cases(&project, all.clone(), &sel).unwrap().0.into_iter().map(|c| c.id).collect::<Vec<_>>();
+        assert_eq!(ids(Selection::default()), vec!["a"]);
+        assert_eq!(ids(Selection { tags: vec!["t".into()], ..Default::default() }), vec!["a"]);
+        assert_eq!(ids(Selection { suite: Some("s".into()), ..Default::default() }), vec!["a"]);
+        assert_eq!(ids(Selection { cases: vec!["d".into(), "x".into()], ..Default::default() }), vec!["d", "x"]);
+    }
 }

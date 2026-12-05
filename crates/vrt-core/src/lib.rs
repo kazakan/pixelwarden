@@ -7,18 +7,19 @@
 
 pub mod adapter;
 pub mod cancel;
-pub mod proc;
-pub mod template;
+pub mod catalog;
 pub mod compare;
 pub mod envkey;
 pub mod model;
 pub mod pe;
+pub mod proc;
 pub mod report;
 pub mod result;
 pub mod rpc;
 pub mod runner;
 pub mod stabilize;
 pub mod store;
+pub mod template;
 pub mod vars;
 
 pub use image::RgbaImage;

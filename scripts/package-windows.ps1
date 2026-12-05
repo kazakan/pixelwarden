@@ -17,7 +17,7 @@ $pkg = Join-Path $OutDir $name
 if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }
 New-Item -ItemType Directory -Force "$pkg/bin" | Out-Null
 
-foreach ($exe in "vrt.exe", "vrt-adapter-windows.exe", "vrt-adapter-mock.exe") {
+foreach ($exe in "vrt.exe", "pixelwarden-gui.exe", "vrt-adapter-windows.exe", "vrt-adapter-mock.exe") {
     Copy-Item (Join-Path $BinDir $exe) "$pkg/bin/"
 }
 

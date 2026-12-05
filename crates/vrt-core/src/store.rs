@@ -101,6 +101,49 @@ impl LocalStore {
     fn runs_dir(&self) -> PathBuf {
         self.root.join(".vrt").join("runs")
     }
+
+    /// Folder holding the case files.
+    pub fn cases_dir(&self) -> PathBuf {
+        self.root.join("cases")
+    }
+
+    /// Folder holding the suite files written by `vrt suite` and the GUI.
+    pub fn suites_dir(&self) -> PathBuf {
+        self.root.join("suites")
+    }
+
+    /// Folder of all baselines of one case.
+    pub fn case_baselines_dir(&self, case_id: &str) -> PathBuf {
+        self.root.join("baselines").join(case_id)
+    }
+
+    /// `(name, path)` of every `suites/*.yaml`, sorted by name.
+    pub fn suite_files(&self) -> Result<Vec<(String, PathBuf)>> {
+        let dir = self.suites_dir();
+        if !dir.is_dir() {
+            return Ok(vec![]);
+        }
+        let mut v: Vec<(String, PathBuf)> = std::fs::read_dir(&dir)?
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && matches!(p.extension().and_then(|s| s.to_str()), Some("yaml" | "yml")))
+            .filter_map(|p| Some((p.file_stem()?.to_str()?.to_string(), p.clone())))
+            .collect();
+        v.sort();
+        Ok(v)
+    }
+
+    /// Delete a run folder.
+    pub fn delete_run(&self, run_id: &str) -> Result<()> {
+        if !crate::model::valid_name(run_id) {
+            bail!("bad run id {run_id:?}");
+        }
+        let dir = self.run_dir(run_id);
+        if !dir.join("result.json").is_file() {
+            bail!("no run {run_id}");
+        }
+        std::fs::remove_dir_all(&dir).with_context(|| format!("deleting {}", dir.display()))
+    }
 }
 
 pub fn sha256_image(img: &RgbaImage) -> String {
@@ -149,7 +192,18 @@ impl AssetStore for LocalStore {
     fn project(&self) -> Result<Project> {
         let p = self.root.join(PROJECT_FILE);
         let s = std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
-        serde_yaml::from_str(&s).with_context(|| format!("parsing {}", p.display()))
+        let mut project: Project = serde_yaml::from_str(&s).with_context(|| format!("parsing {}", p.display()))?;
+        // Suites can also live in suites/<name>.yaml (that is where `vrt suite`
+        // and the GUI write them, so vrt.yaml and its comments stay untouched).
+        for (name, path) in self.suite_files()? {
+            let s = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+            let suite = serde_yaml::from_str(&s).map_err(|e| anyhow::anyhow!("parsing {}: {}", path.display(), yaml_error(&e)))?;
+            if project.suites.contains_key(&name) {
+                bail!("suite `{name}` is defined both in {PROJECT_FILE} and in {}", path.display());
+            }
+            project.suites.insert(name, suite);
+        }
+        Ok(project)
     }
 
     fn cases(&self) -> Result<Vec<CaseEntry>> {
@@ -157,9 +211,7 @@ impl AssetStore for LocalStore {
         collect_yaml(&self.root.join("cases"), &mut files)?;
         let mut out = Vec::new();
         for path in files {
-            let case = std::fs::read_to_string(&path)
-                .map_err(|e| e.to_string())
-                .and_then(|s| serde_yaml::from_str::<Case>(&s).map_err(|e| yaml_error(&e)));
+            let case = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|s| serde_yaml::from_str::<Case>(&s).map_err(|e| yaml_error(&e)));
             out.push(CaseEntry { path, case });
         }
         Ok(out)
@@ -324,10 +376,7 @@ pub fn approve<A: AssetStore + ?Sized, R: ResultStore + ?Sized>(
 
 /// Current OS user, for "approved by".
 pub fn current_user() -> String {
-    std::env::var("VRT_USER")
-        .or_else(|_| std::env::var("USERNAME"))
-        .or_else(|_| std::env::var("USER"))
-        .unwrap_or_else(|_| "unknown".into())
+    std::env::var("VRT_USER").or_else(|_| std::env::var("USERNAME")).or_else(|_| std::env::var("USER")).unwrap_or_else(|_| "unknown".into())
 }
 
 #[cfg(test)]
@@ -364,7 +413,8 @@ mod tests {
         assert!(s.baseline("a", "env", "cp").unwrap().is_none());
         let img = RgbaImage::from_pixel(3, 2, Rgba([1, 2, 3, 255]));
         let sha = sha256_image(&img);
-        let meta = BaselineMeta { id: sha[..16].into(), sha256: sha, width: 3, height: 2, approved_by: "me".into(), approved_at: "now".into(), source_run: None };
+        let meta =
+            BaselineMeta { id: sha[..16].into(), sha256: sha, width: 3, height: 2, approved_by: "me".into(), approved_at: "now".into(), source_run: None };
         s.put_baseline("a", "env", "cp", &img, &meta).unwrap();
         let (got, m) = s.baseline("a", "env", "cp").unwrap().unwrap();
         assert_eq!(got, img);

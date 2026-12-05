@@ -1,12 +1,13 @@
 <#
 .SYNOPSIS
-  Installs pixelwarden (the `vrt` CLI and adapters) for the current user.
+  Installs pixelwarden (the `vrt` CLI, the desktop app and adapters) for the current user.
 
 .DESCRIPTION
   Downloads the Windows package from the GitHub releases, extracts it to
-  %LOCALAPPDATA%\Programs\pixelwarden and adds its bin folder to the user
-  PATH. No admin rights needed. This is the same place and PATH entry the
-  MSI uses, so the two can replace each other.
+  %LOCALAPPDATA%\Programs\pixelwarden, adds its bin folder to the user PATH
+  and a "pixelwarden" Start menu entry for the desktop app. No admin rights
+  needed. This is the same place, PATH entry and shortcut the MSI uses, so the
+  two can replace each other.
 
   Latest release:
     irm https://raw.githubusercontent.com/kazakan/pixelwarden/main/install.ps1 | iex
@@ -23,14 +24,17 @@
   Install from a package zip on disk instead of downloading one.
 .PARAMETER NoPath
   Don't change the user PATH.
+.PARAMETER NoShortcut
+  Don't create the Start menu entry.
 .PARAMETER Uninstall
-  Remove the installed files and the PATH entry.
+  Remove the installed files, the PATH entry and the Start menu entry.
 #>
 param(
     [string] $Version,
     [string] $InstallDir = (Join-Path $env:LOCALAPPDATA "Programs\pixelwarden"),
     [string] $ZipPath,
     [switch] $NoPath,
+    [switch] $NoShortcut,
     [switch] $Uninstall
 )
 $ErrorActionPreference = "Stop"
@@ -42,6 +46,8 @@ $InstallDir = [IO.Path]::GetFullPath($InstallDir)
 # The MSI writes the PATH entry with a trailing backslash; use the same text so
 # the entry is never added twice.
 $binDir = (Join-Path $InstallDir "bin") + "\"
+
+$shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "pixelwarden.lnk"
 
 function Get-UserPath { [Environment]::GetEnvironmentVariable("Path", "User") }
 function Set-UserPath([string] $value) { [Environment]::SetEnvironmentVariable("Path", $value, "User") }
@@ -65,6 +71,7 @@ if ($Uninstall) {
     }
     if (Test-Path $InstallDir) { Remove-Item -Recurse -Force $InstallDir }
     if (-not $NoPath) { Remove-FromUserPath }
+    if (Test-Path $shortcut) { Remove-Item -Force $shortcut }
     Write-Host "pixelwarden removed from $InstallDir"
     return
 }
@@ -100,6 +107,14 @@ try {
             Set-UserPath ((@($path -split ';' | Where-Object { $_ }) + $binDir) -join ';')
         }
         if (-not (@($env:Path -split ';') | Where-Object { $_ -and (Test-SameDir $_ $binDir) })) { $env:Path += ";$binDir" }
+    }
+    $gui = Join-Path $InstallDir "bin\pixelwarden-gui.exe"
+    if (-not $NoShortcut -and (Test-Path $gui)) {
+        $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+        $lnk.TargetPath = $gui
+        $lnk.WorkingDirectory = Join-Path $InstallDir "bin"
+        $lnk.Description = "pixelwarden: test cases, runs and diff review"
+        $lnk.Save()
     }
     $installed = & (Join-Path $InstallDir "bin\vrt.exe") --version
     Write-Host "Installed $installed to $InstallDir"

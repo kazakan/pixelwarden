@@ -135,6 +135,43 @@ pub struct RunResult {
     /// Set when the run stopped early (locked screen, Ctrl+C).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aborted: Option<String>,
+    /// What was asked for (missing in results written before 0.2.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<RunSelection>,
+}
+
+/// The selection a run was started with.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RunSelection {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cases: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suite: Option<String>,
+}
+
+impl RunSelection {
+    /// Short human form: `suite nightly`, `tags smoke`, `2 cases`, `all`.
+    pub fn describe(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(s) = &self.suite {
+            parts.push(format!("suite {s}"));
+        }
+        if !self.tags.is_empty() {
+            parts.push(format!("tags {}", self.tags.join(",")));
+        }
+        match self.cases.len() {
+            0 => {}
+            1 => parts.push(format!("case {}", self.cases[0])),
+            n => parts.push(format!("{n} cases")),
+        }
+        if parts.is_empty() {
+            "all".into()
+        } else {
+            parts.join(", ")
+        }
+    }
 }
 
 impl RunResult {
