@@ -42,3 +42,41 @@ jobs:
         run: cargo build --workspace --locked
       - name: Test
         run: cargo test --workspace --locked
+
+  windows-desktop:
+    name: Windows desktop tests (SDL fixture, WGC, SendInput)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Building SDL four times takes several minutes, so the fixture builds are
+      # cached until the fixture source or the build script changes.
+      - name: Cache fixture builds
+        id: fixtures
+        uses: actions/cache@v6
+        with:
+          path: |
+            fixtures/sdl/build-win-*/*.exe
+            fixtures/sdl/build-win-*/*.dll
+          key: win-fixtures-${{ hashFiles('fixtures/sdl/**', 'scripts/build-win-fixtures.sh') }}
+      - uses: msys2/setup-msys2@v2
+        if: steps.fixtures.outputs.cache-hit != 'true'
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja git
+      - name: Build SDL fixtures
+        if: steps.fixtures.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: bash scripts/build-win-fixtures.sh
+      - name: Screen info
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          [System.Windows.Forms.Screen]::AllScreens | Format-Table DeviceName, Bounds, Primary
+      # windows_tc.rs drives the real fixture on the runner's desktop.
+      - name: Desktop tests
+        env:
+          VRT_WIN_GUI_TESTS: "1"
+        run: cargo test -p vrt-cli --test windows_tc --locked -- --test-threads=1 --nocapture

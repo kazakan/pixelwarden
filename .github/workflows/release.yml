@@ -49,17 +49,7 @@ jobs:
           install: mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja git
       - name: Build SDL fixtures (SDL2/SDL3, shared/static)
         shell: msys2 {0}
-        run: |
-          set -e
-          cd fixtures/sdl
-          build() {
-            cmake -S . -B "$1" -G Ninja -DCMAKE_BUILD_TYPE=Release -DVRT_FETCH_SDL=ON "${@:2}"
-            cmake --build "$1"
-          }
-          build build-win-sdl2
-          build build-win-sdl2-static -DVRT_SDL_STATIC=ON
-          build build-win-sdl3 -DVRT_SDL3=ON
-          build build-win-sdl3-static -DVRT_SDL3=ON -DVRT_SDL_STATIC=ON
+        run: bash scripts/build-win-fixtures.sh
       - name: Check SDL detection on the built fixtures
         shell: pwsh
         run: |
