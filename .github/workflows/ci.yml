@@ -75,8 +75,11 @@ jobs:
         run: |
           Add-Type -AssemblyName System.Windows.Forms
           [System.Windows.Forms.Screen]::AllScreens | Format-Table DeviceName, Bounds, Primary
-      # windows_tc.rs drives the real fixture on the runner's desktop.
+      # windows_tc.rs drives the real fixture on the runner's desktop. The
+      # hosted runner has no GPU, so OpenGL and Vulkan renderers are skipped
+      # (SDL2 falls back to Direct3D, SDL3 fails to start); the rest use WARP.
       - name: Desktop tests
         env:
           VRT_WIN_GUI_TESTS: "1"
+          VRT_WIN_RENDERERS: sdl2:software,sdl2:direct3d,sdl2:direct3d11,sdl2:direct3d12,sdl3:software,sdl3:direct3d11,sdl3:direct3d12,sdl2-static:software,sdl3-static:software
         run: cargo test -p vrt-cli --test windows_tc --locked -- --test-threads=1 --nocapture

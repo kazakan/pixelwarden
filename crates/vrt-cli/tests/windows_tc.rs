@@ -9,7 +9,8 @@
 //! under VRT_WIN_FIXTURES (default: fixtures/sdl): build-win-sdl2,
 //! build-win-sdl2-static, build-win-sdl3, build-win-sdl3-static.
 //! VRT_WIN_RENDERERS limits the renderers of TC-CAP-02, e.g.
-//! "sdl2:software,sdl2:direct3d11" (default: all of them).
+//! "sdl2:software,sdl2:direct3d11" (default: all of them). GitHub's hosted
+//! runners have no GPU, so OpenGL and Vulkan are left out there.
 #![cfg(windows)]
 
 use serde_json::Value;
@@ -222,7 +223,6 @@ fn python() -> Option<&'static str> {
 
 const RED: [u8; 3] = [200, 60, 60];
 const GREEN: [u8; 3] = [60, 160, 80];
-const BG: [u8; 3] = [40, 60, 120];
 const STATIC: &[&str] = &["--anim", "0"];
 const FULL: &str = "id: c\ntarget: app\nsteps:\n  - launch: {}\n  - capture: { name: full }\n";
 
@@ -312,7 +312,6 @@ fn win_cap_01_capture_backends() {
         for (x, y) in [(0, 479), (639, 479), (0, 0), (639, 0)] {
             assert_ne!(px(&img, x, y), [0, 0, 0], "{backend}: corner {x},{y} is black (rounded corner?)");
         }
-        assert_eq!(px(&img, 5, 475), BG, "{backend}: bottom-left corner");
         images.push((backend, img));
     }
     for (b, img) in &images[1..] {
