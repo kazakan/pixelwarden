@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Windows install script `install.ps1` (`irm .../install.ps1 | iex`): installs the
+  latest or a given release (`-Version`) for the current user to
+  `%LOCALAPPDATA%\Programs\pixelwarden`, adds it to the user PATH, and `-Uninstall`s.
+- Per-user MSI `pixelwarden-windows-v<version>.msi` in the releases (WiX v5), with
+  the same install folder and PATH entry as `install.ps1`. Not code-signed yet.
+
 ## [0.1.2] - 2026-12-05
 
 First release built and published by GitHub Actions. Windows package: extract

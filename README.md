@@ -21,9 +21,32 @@ CHANGELOG.md            release notes
 
 Adapters run as separate processes (`vrt-adapter-<name>`) and talk to the core with JSON-RPC over stdin/stdout. The core survives a crashing target app or adapter, and adapters can be written in other languages (for example a web adapter in TypeScript + Playwright).
 
+## Install (Windows)
+
+Both ways install for the current user (no admin rights) to `%LOCALAPPDATA%\Programs\pixelwarden` and add its `bin` folder to the user PATH. They use the same folder and PATH entry, so either one can update or remove what the other installed. Open a new terminal afterwards to get `vrt` on PATH.
+
+**PowerShell** (latest release):
+
+```powershell
+irm https://raw.githubusercontent.com/kazakan/pixelwarden/main/install.ps1 | iex
+```
+
+A specific version, or uninstall:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kazakan/pixelwarden/main/install.ps1))) -Version 0.1.2
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kazakan/pixelwarden/main/install.ps1))) -Uninstall
+```
+
+`install.ps1` also takes `-InstallDir`, `-NoPath` and `-ZipPath` (install from a downloaded zip).
+
+**MSI**: download `pixelwarden-windows-v<version>.msi` from the [releases](../../releases) and run it, or `msiexec /i pixelwarden-windows-v<version>.msi /qn` for a silent install. Uninstall from Settings > Apps. The MSI isn't code-signed yet, so SmartScreen warns: choose "More info > Run anyway".
+
+Either way the package also holds the example project and fixture app; see `START-HERE.txt` in the install folder.
+
 ## Quick start (Windows)
 
-Download `pixelwarden-windows-v<version>.zip` (or `pixelwarden-linux-x86_64-v<version>.tar.gz`) from the [releases](../../releases) and follow `START-HERE.txt`, or build from source:
+Install as above, or download `pixelwarden-windows-v<version>.zip` (or `pixelwarden-linux-x86_64-v<version>.tar.gz`) from the [releases](../../releases) and follow `START-HERE.txt`, or build from source:
 
 ```powershell
 cargo build --release

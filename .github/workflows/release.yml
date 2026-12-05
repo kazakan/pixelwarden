@@ -61,10 +61,23 @@ jobs:
       - name: Assemble package
         shell: pwsh
         run: ./scripts/package-windows.ps1 -Version "${{ needs.version.outputs.version }}"
+      # WiX v5 is pinned: it is MS-RL licensed with no extra terms.
+      - name: Build MSI
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          ./scripts/build-msi.ps1 -Version "${{ needs.version.outputs.version }}"
+      - name: Test MSI install, upgrade over install.ps1, and uninstall
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: ./scripts/test-windows-install.ps1 -Version $env:VERSION
       - uses: actions/upload-artifact@v7
         with:
           name: windows-package
-          path: dist/pixelwarden-windows-v${{ needs.version.outputs.version }}.zip
+          path: |
+            dist/pixelwarden-windows-v${{ needs.version.outputs.version }}.zip
+            dist/pixelwarden-windows-v${{ needs.version.outputs.version }}.msi
           if-no-files-found: error
 
   linux:
