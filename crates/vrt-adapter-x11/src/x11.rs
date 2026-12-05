@@ -124,18 +124,23 @@ impl X11Adapter {
     fn find(&self, pid: Option<u32>, title: Option<&str>) -> Result<Option<Window>> {
         let pid_atom = self.atom("_NET_WM_PID")?;
         let mut stack = vec![self.root];
+        // Windows can be destroyed while we walk the tree (SDL3 creates and drops
+        // a helper window at startup), so a request that fails for one window
+        // skips that window instead of failing the launch.
         while let Some(w) = stack.pop() {
-            let tree = self.conn.query_tree(w)?.reply()?;
-            stack.extend(tree.children.iter().copied());
+            let tree = self.conn.query_tree(w)?.reply();
             if w == self.root {
+                stack.extend(tree?.children.iter().copied());
                 continue;
             }
+            let Ok(tree) = tree else { continue };
+            stack.extend(tree.children.iter().copied());
             let Ok(attr) = self.conn.get_window_attributes(w)?.reply() else { continue };
             if attr.map_state != MapState::VIEWABLE {
                 continue;
             }
             if let Some(pid) = pid {
-                let r = self.conn.get_property(false, w, pid_atom, AtomEnum::CARDINAL, 0, 1)?.reply()?;
+                let Ok(r) = self.conn.get_property(false, w, pid_atom, AtomEnum::CARDINAL, 0, 1)?.reply() else { continue };
                 if r.value32().and_then(|mut v| v.next()) != Some(pid) {
                     continue;
                 }
@@ -145,7 +150,7 @@ impl X11Adapter {
                     continue;
                 }
             }
-            let g = self.conn.get_geometry(w)?.reply()?;
+            let Ok(g) = self.conn.get_geometry(w)?.reply() else { continue };
             if g.width > 1 && g.height > 1 {
                 return Ok(Some(w));
             }

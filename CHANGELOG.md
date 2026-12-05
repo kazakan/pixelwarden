@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 - The script/packet e2e test failed on Windows when `python3` was the Microsoft Store
   stub; it now uses whichever of `python3` or `python` works.
+- X11 adapter: launch sometimes failed with an X11 `GetGeometry` error when a window
+  was destroyed while the adapter searched for the target (SDL3 does this at startup).
+  Windows that disappear during the search are now skipped.
 
 ## [0.1.1] - 2026-12-04
 
