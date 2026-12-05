@@ -127,10 +127,15 @@ fn environment_problem_aborts_with_exit_2() {
 
 #[test]
 fn script_vars_and_packets() {
-    if Command::new("python3").arg("--version").output().is_err() {
-        eprintln!("python3 not available, skipping");
+    // Windows often has only `python`, and `python3` may be the Microsoft Store
+    // stub that exists but fails, so require a successful `--version`.
+    let Some(py) = ["python3", "python"]
+        .into_iter()
+        .find(|p| Command::new(p).arg("--version").output().is_ok_and(|o| o.status.success()))
+    else {
+        eprintln!("python not available, skipping");
         return;
-    }
+    };
     let d = setup();
     let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     sock.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
@@ -147,7 +152,7 @@ id: net
 target: mock
 steps:
   - launch: {{}}
-  - script: {{ run: [python3, scripts/hello.py, "${{run_id}}"] }}
+  - script: {{ run: [{py}, scripts/hello.py, "${{run_id}}"] }}
   - packet: {{ proto: udp, to: "127.0.0.1:{port}", hex: "01 ${{token}} ff" }}
   - packet: {{ proto: udp, to: "127.0.0.1:{port}", text: "count=${{count}}" }}
   - capture: {{ name: s }}
@@ -164,7 +169,7 @@ steps:
 
     // A failing script makes the case an execution error (exit 2).
     std::fs::write(d.path().join("scripts/fail.py"), "import sys\nsys.stderr.write('boom\\n')\nsys.exit(3)\n").unwrap();
-    std::fs::write(d.path().join("cases/net.yaml"), "id: net\ntarget: mock\nsteps:\n  - launch: {}\n  - script: { run: [python3, scripts/fail.py] }\n").unwrap();
+    std::fs::write(d.path().join("cases/net.yaml"), format!("id: net\ntarget: mock\nsteps:\n  - launch: {{}}\n  - script: {{ run: [{py}, scripts/fail.py] }}\n")).unwrap();
     let (code, out) = vrt(d.path(), &["run", "net"], &[]);
     assert_eq!(code, 2, "{out}");
     assert!(out.contains("boom"), "{out}");

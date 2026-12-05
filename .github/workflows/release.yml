@@ -1,0 +1,131 @@
+name: Release
+
+# Pushing a tag vX.Y.Z builds the Windows and Linux packages and publishes the
+# GitHub Release, with the notes taken from the matching CHANGELOG.md section.
+# Running it by hand (workflow_dispatch) only builds the packages as artifacts.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    name: Check version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: Read the workspace version and compare it with the tag
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
+          echo "workspace version: $version"
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+          grep -q "^## \[$version\]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no [$version] section"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  windows:
+    name: Windows package
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release binaries
+        run: cargo build --release --workspace --locked
+      # The fixture is built with MinGW-w64, as for the 0.1.x packages, so the
+      # SDL linking detection is checked against the same kind of binaries.
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja git
+      - name: Build SDL fixtures (SDL2/SDL3, shared/static)
+        shell: msys2 {0}
+        run: |
+          set -e
+          cd fixtures/sdl
+          build() {
+            cmake -S . -B "$1" -G Ninja -DCMAKE_BUILD_TYPE=Release -DVRT_FETCH_SDL=ON "${@:2}"
+            cmake --build "$1"
+          }
+          build build-win-sdl2
+          build build-win-sdl2-static -DVRT_SDL_STATIC=ON
+          build build-win-sdl3 -DVRT_SDL3=ON
+          build build-win-sdl3-static -DVRT_SDL3=ON -DVRT_SDL_STATIC=ON
+      - name: Check SDL detection on the built fixtures
+        shell: pwsh
+        run: |
+          foreach ($exe in "build-win-sdl2/vrt_fixture_sdl2.exe", "build-win-sdl2-static/vrt_fixture_sdl2.exe",
+                           "build-win-sdl3/vrt_fixture_sdl3.exe", "build-win-sdl3-static/vrt_fixture_sdl3.exe") {
+            ./target/release/vrt.exe inspect "fixtures/sdl/$exe"
+            if ($LASTEXITCODE -ne 0) { throw "vrt inspect failed for $exe" }
+          }
+      - name: Assemble package
+        shell: pwsh
+        run: ./scripts/package-windows.ps1 -Version "${{ needs.version.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-package
+          path: dist/pixelwarden-windows-v${{ needs.version.outputs.version }}.zip
+          if-no-files-found: error
+
+  linux:
+    name: Linux package
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release binaries
+        run: cargo build --release --workspace --locked
+      - name: Assemble package
+        run: |
+          set -e
+          name="pixelwarden-linux-x86_64-v${{ needs.version.outputs.version }}"
+          mkdir -p "dist/$name/bin" "dist/$name/examples"
+          cp target/release/vrt target/release/vrt-adapter-x11 target/release/vrt-adapter-mock "dist/$name/bin/"
+          cp -r examples/sdl-fixture "dist/$name/examples/"
+          cp -r fixtures "dist/$name/"
+          cp README.md CHANGELOG.md docs/case-format.md docs/tc-status.md "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-package
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [version, windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -e
+          # Notes: the CHANGELOG.md section for this version, without its heading.
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" packages/* \
+            --title "pixelwarden $VERSION" --notes-file notes.md --verify-tag

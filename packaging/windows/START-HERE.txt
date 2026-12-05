@@ -1,0 +1,17 @@
+pixelwarden (VRT) {VERSION} for Windows (see tc-status.md for what has been verified on Windows 11)
+
+1. Extract this folder anywhere, e.g. C:\pixelwarden-windows-v{VERSION}
+2. In PowerShell:
+     cd C:\pixelwarden-windows-v{VERSION}\examples\sdl-fixture
+     $env:PATH = "C:\pixelwarden-windows-v{VERSION}\bin;" + $env:PATH
+     vrt doctor
+     vrt run            # first run: everything is NEW (no Windows baselines yet), exit code 1
+     vrt approve
+     vrt run            # now everything should PASS, exit code 0
+   Report: .vrt\runs\<run id>\report.html
+
+3. Regression check: add --bug to args in vrt.yaml and run `vrt run main-screen`; it should FAIL.
+4. SDL linking detection: vrt inspect ..\..\fixtures\sdl\build-win-sdl2-static\vrt_fixture_sdl2.exe
+
+The packet case needs python on PATH.
+If Windows Defender blocks the unsigned exe files, choose "More info > Run anyway".

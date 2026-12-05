@@ -23,7 +23,7 @@ Adapters run as separate processes (`vrt-adapter-<name>`) and talk to the core w
 
 ## Quick start (Windows)
 
-Download `vrt-windows-<version>.zip` from the [releases](../../releases) and follow `START-HERE.txt`, or build from source:
+Download `pixelwarden-windows-v<version>.zip` (or `pixelwarden-linux-x86_64-v<version>.tar.gz`) from the [releases](../../releases) and follow `START-HERE.txt`, or build from source:
 
 ```powershell
 cargo build --release
