@@ -18,7 +18,7 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: v
         name: Read the workspace version and compare it with the tag
         run: |
@@ -36,7 +36,7 @@ jobs:
     needs: version
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Build release binaries
         run: cargo build --release --workspace --locked
@@ -71,7 +71,7 @@ jobs:
       - name: Assemble package
         shell: pwsh
         run: ./scripts/package-windows.ps1 -Version "${{ needs.version.outputs.version }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-package
           path: dist/pixelwarden-windows-v${{ needs.version.outputs.version }}.zip
@@ -82,7 +82,7 @@ jobs:
     needs: version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Build release binaries
         run: cargo build --release --workspace --locked
@@ -96,7 +96,7 @@ jobs:
           cp -r fixtures "dist/$name/"
           cp README.md CHANGELOG.md docs/case-format.md docs/tc-status.md "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-package
           path: dist/*.tar.gz
@@ -110,8 +110,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: packages
           merge-multiple: true
