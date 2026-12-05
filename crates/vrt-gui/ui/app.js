@@ -112,6 +112,7 @@ function remember(root) {
 
 async function openProject(path) {
   const info = await call("open_project", { path });
+  if (S.tab === "author") { stopFrames(); await invoke("author_close").catch(() => {}); AU.id = null; AU.dirty = false; S.tab = "cases"; }
   S.project = info;
   remember(info.root);
   $("#projectLabel").innerHTML = `<b>${esc(info.name)}</b> &nbsp;${esc(info.root)}`;
@@ -136,7 +137,10 @@ async function initDialog() {
   const r = await ask({ title: "New project", message: p, fields: [{ name: "name", label: "Name", value: p.split(/[\\/]/).pop() }], ok: "Create" });
   if (!r) return;
   const info = await call("init_project", { path: p, name: r.name }).catch(() => null);
-  if (info) await openProject(info.root);
+  if (info) {
+    await openProject(info.root);
+    wizard();
+  }
 }
 
 function renderWelcome() {
@@ -322,28 +326,6 @@ function metaOf(info, over = {}) {
   }, over);
 }
 
-async function newCaseDialog() {
-  const r = await ask({
-    title: "New case",
-    message: "Created from a template (launch → capture → close) with status draft.",
-    fields: [
-      { name: "id", label: "Id", value: "", placeholder: "letters, digits, - _ ." },
-      { name: "title", label: "Title", value: "" },
-      { name: "group", label: "Group", value: S.filter.group || "", list: S.groups },
-      { name: "target", label: "Target", type: "select", options: S.project.targets, value: S.project.targets[0] },
-      { name: "tags", label: "Tags", value: S.filter.tags.join(", "), list: Object.keys(S.tags) },
-      { name: "priority", label: "Priority", type: "select", options: ["", "p0", "p1", "p2", "p3"], value: "" },
-    ],
-    ok: "Create",
-  });
-  if (!r || !r.id) return;
-  const out = await call("new_case", { case: { id: r.id.trim(), title: r.title, group: r.group, target: r.target, tags: splitTags(r.tags), priority: r.priority || null } }).catch(() => null);
-  if (!out) return;
-  toast(`Created ${out.path}`);
-  S.current = out.id; S.detailTab = "yaml";
-  await loadCases();
-}
-
 async function selectCase(id) {
   if (S.dirtyYaml && S.current !== id && !(await confirmAsk("Discard changes?", "The YAML of the current case has unsaved changes.", "Discard"))) return;
   S.dirtyYaml = false;
@@ -376,6 +358,7 @@ function renderDetail() {
     </div>
     <div class="detail-actions">
       <button id="dRun" class="primary" ${c.error ? "disabled" : ""}>▶ Run</button>
+      <button id="dSteps" ${c.error ? "disabled" : ""} title="Edit the steps on the live app, record, pick coordinates">Edit steps</button>
       <button id="dDup" ${c.error ? "disabled" : ""}>Duplicate</button>
       <button id="dRename" ${c.error ? "disabled" : ""}>Rename</button>
       <button id="dOpen">Open file</button>
@@ -391,6 +374,7 @@ function renderDetail() {
     S.detailTab = b.dataset.st; renderDetail();
   }));
   $("#dRun").onclick = () => startRun({ cases: [c.id] });
+  $("#dSteps").onclick = () => openEditor(c.id);
   $("#dOpen").onclick = () => call("open_in_system", { rel: c.path }).catch(() => {});
   $("#dDup").onclick = async () => {
     const r = await ask({ title: `Duplicate ${c.id}`, fields: [{ name: "id", label: "New id", value: `${c.id}-copy` }], ok: "Duplicate" });
@@ -837,7 +821,8 @@ async function reload() {
 
 function wire() {
   $$("#tabs button").forEach((b) => (b.onclick = async () => {
-    if (S.dirtyYaml && !(await confirmAsk("Discard changes?", "The YAML of the current case has unsaved changes.", "Discard"))) return;
+    if (S.tab === "author") { if (!(await closeEditor())) return; }
+    else if (S.dirtyYaml && !(await confirmAsk("Discard changes?", "The YAML of the current case has unsaved changes.", "Discard"))) return;
     S.dirtyYaml = false; showTab(b.dataset.tab);
   }));
   $("#btnOpen").onclick = openDialog;
@@ -845,7 +830,7 @@ function wire() {
   $("#wInit").onclick = initDialog;
   $("#btnReveal").onclick = () => S.project && call("reveal_project", {}).catch(() => {});
   $("#btnReload").onclick = reload;
-  $("#btnNewCase").onclick = newCaseDialog;
+  $("#btnNewCase").onclick = () => wizard();
   $("#btnNewGroup").onclick = newGroupDialog;
   $("#btnNewSuite").onclick = () => { S.suite = "\u0000new"; renderSuiteList(); renderSuiteEditor(null); };
   $("#btnRunAll").onclick = () => startRun({});
@@ -857,6 +842,7 @@ function wire() {
   $("#chkAll").onchange = (e) => { S.cases.filter((c) => !c.error).forEach((c) => (e.target.checked ? S.selected.add(c.id) : S.selected.delete(c.id))); renderCaseTable(); renderBulk(); };
   $$("#caseTable th[data-sort]").forEach((th) => (th.onclick = () => { const k = th.dataset.sort; S.sort = { key: k, dir: S.sort.key === k ? -S.sort.dir : 1 }; renderCaseTable(); }));
   $$("#bulkBar button").forEach((b) => (b.onclick = () => bulk(b.dataset.bulk)));
+  wireEditor();
   document.addEventListener("keydown", (e) => {
     if (e.key === "F5") { e.preventDefault(); reload(); }
     if (S.tab !== "runs" || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || !$("#modal").classList.contains("hidden")) return;
@@ -888,4 +874,5 @@ async function boot() {
   else if (last) await openProject(last).catch(() => {});
 }
 
-boot();
+// After author.js (loaded next) has defined the editor.
+window.addEventListener("DOMContentLoaded", boot);

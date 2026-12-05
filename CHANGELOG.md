@@ -6,6 +6,34 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+Easier test-case authoring.
+
+### Added
+- Step editor and recorder in the desktop app (**Edit steps** on a case). The target runs
+  live next to the step list.
+  - With **Record** on, clicks, double clicks, drags, wheel and typing on the live view
+    (including IME text) go to the app and become steps.
+  - **Record in app window** records your input in the real window (Windows adapter; input
+    sent by software, like replays, is skipped).
+  - **Capture** and **Capture region** add checkpoints. Regions, masks, click points and drag
+    ends are picked on the screenshot; the selected step is drawn over the live view.
+  - Step palette, reorder, duplicate, delete, edit as JSON, **Run step**, **Run to here**, and
+    **Make from live view** for `click_image` templates.
+  - Saving rewrites only the `steps:` part of the case file, so comments elsewhere stay.
+- New-case wizard in the desktop app: record a flow, capture the first screen, copy a case or
+  start empty; pick the program with a file dialog and the wizard adds (or fixes) the target in
+  `vrt.yaml` without touching the rest of the file. It also opens after **New project…**.
+- `vrt case record <id>`: launch the target and record what you do in its window as steps
+  (`c [name]` + Enter adds a checkpoint).
+- `vrt case new --template capture|launch|empty`.
+- Adapter protocol: optional `record_start`, `record_poll` and `record_stop` methods and a
+  `capabilities.record` flag. The Windows adapter implements them with low-level mouse and
+  keyboard hooks. Older adapters keep working: the flag defaults to false.
+
+### Changed
+- Case files written by `vrt` and the app put one step per line (`- click: {x: 10, y: 20}`)
+  and leave out default values (`button: left`, `double: false`, `repeat: 1`, ...).
+
 ## [0.2.0] - 2026-12-05
 
 Test-case management in the core and CLI, and the first desktop app.

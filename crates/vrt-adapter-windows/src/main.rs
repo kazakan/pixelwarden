@@ -12,6 +12,8 @@
 #[cfg_attr(not(windows), allow(dead_code))]
 mod keys;
 #[cfg(windows)]
+mod rec;
+#[cfg(windows)]
 mod win;
 
 #[cfg(windows)]

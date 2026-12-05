@@ -98,6 +98,45 @@
       </aside>
       <div class="center" id="runDetail"><div class="empty">Select a run</div></div>
     </section>
+
+    <!-- Step editor and recorder -->
+    <section id="view-author" class="view hidden author">
+      <aside class="steps-pane">
+        <div class="au-head">
+          <button id="auBack" class="ghost" title="Back to the cases">←</button>
+          <div><div id="auTitle" class="mono"></div><div id="auTarget" class="note"></div></div>
+          <span class="spacer"></span>
+          <button id="auSave" class="primary" title="Save the steps (Ctrl+S)">Save</button>
+        </div>
+        <div class="side-head">Add step</div>
+        <div class="palette" id="auPalette"></div>
+        <div class="side-head">Steps <span class="note" style="text-transform:none">double-click runs one</span></div>
+        <ol id="auSteps" class="steplist"></ol>
+        <div id="auNativeList" class="native hidden"></div>
+      </aside>
+      <div class="live">
+        <div class="toolbar au-bar">
+          <button id="auLaunch" title="Start (or restart) the app">▶ Launch</button>
+          <button id="auCloseApp" title="Close the app">■ Close app</button>
+          <span class="sep"></span>
+          <label class="rec" title="Clicks, drags, wheel and keys on the live view are sent to the app and added as steps"><input type="checkbox" id="auRec" checked> Record</label>
+          <button id="auNative" class="hidden" title="Record what you do in the app window itself">● Record in app window</button>
+          <span class="sep"></span>
+          <button id="auCapture" title="Add a checkpoint of the whole window">📷 Capture</button>
+          <button id="auCaptureRegion" title="Drag a region, add a checkpoint of it">Capture region</button>
+          <button id="auStable" title="Add a step that waits until the screen stops changing">Wait stable</button>
+          <span class="sep"></span>
+          <button id="auRunStep" title="Run the selected step (F10)">Run step</button>
+          <button id="auRunTo" title="Run from the first step to the selected one">Run to here</button>
+        </div>
+        <div class="live-stage" id="auStage" tabindex="0">
+          <div class="live-wrap"><img id="auImg" alt=""><svg id="auOverlay" preserveAspectRatio="none"></svg></div>
+          <div id="auHint" class="live-hint">Launch the app to see it here.<br><span class="note">With Record on, click, drag, scroll and type on this view: the input goes to the app and becomes steps.</span></div>
+        </div>
+        <div class="live-foot"><span id="auStatus"></span><span class="spacer"></span><span id="auCoords" class="mono"></span><span id="auSize" class="mono muted"></span></div>
+      </div>
+      <aside class="props" id="auProps"></aside>
+    </section>
   </main>
 
   <!-- Live run log -->
@@ -116,5 +155,6 @@
   <div id="modal" class="modal hidden"><div class="modal-box" id="modalBox"></div></div>
 
   <script src="app.js"></script>
+  <script src="author.js"></script>
 </body>
 </html>

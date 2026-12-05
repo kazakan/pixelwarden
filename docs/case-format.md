@@ -65,7 +65,19 @@ Folders under `cases/` are groups: `cases/login/ok.yaml` is in group `login`, `c
 
 `status` decides whether a case runs by default: `draft` and `disabled` cases are skipped by `vrt run` without case ids, by `--tag` and by `--suite`, and run only when named by id (`vrt run my-case`). `vrt case new` creates cases as `draft`.
 
-Commands that change fields (`vrt case set`, `tag`, `rename`, and the details form in the app) rewrite the file from the parsed case, which drops YAML comments. Editing the YAML text in the app, or in an editor, keeps them.
+Commands that change fields (`vrt case set`, `tag`, `rename`, and the details form in the app) rewrite the file from the parsed case, which drops YAML comments. Editing the YAML text in the app, or in an editor, keeps them. The step editor in the app and `vrt case record` rewrite only the `steps:` block (one step per line), so comments above and below it stay; comments inside the old `steps:` block are dropped.
+
+`vrt case new --template` picks the starting steps: `capture` (default: launch, capture `start`, close), `launch` (launch, close: a case to record into) or `empty`.
+
+### Recording
+
+Steps can be recorded instead of typed:
+
+- In the app's step editor, input on the live view (clicks, double clicks, drags, wheel, keys and text, IME text included) is sent to the target through the adapter and added as steps. This works with every adapter.
+- **Record in app window** in the app, and `vrt case record <id>`, record what you do in the target's own window. This needs an adapter with `capabilities.record` (today the Windows adapter, which uses low-level mouse and keyboard hooks). Only input that lands in the target's windows is kept, and input sent by software (SendInput, including replays) is skipped. Recorded events become steps like this: press and release in place is a `click` (a second one soon after makes it `double: true`); press and release further apart is a `drag`; wheel notches at one place are one `scroll`; characters typed without ctrl/alt/win are one `type`; other keys are `key` chords with repeats folded; a pause over 1.5 s becomes a `wait` (at most 3 s).
+- With an IME (Korean, Japanese, Chinese), the window recorder sees the raw keys, not the composed text: type such text on the app's live view, or add a `type` step.
+
+For adapter authors, the optional protocol methods are `record_start`, `record_poll` (returns the events since the last poll) and `record_stop` (returns the rest). Each event is `{"kind": "mouse_down"|"mouse_up", "t", "x", "y", "button"}`, `{"kind": "wheel", "t", "x", "y", "dx", "dy"}` or `{"kind": "key", "t", "key", "mods": [...], "text"}`. `t` is milliseconds since `record_start`; coordinates are client coordinates.
 
 
 ```yaml
@@ -86,7 +98,7 @@ steps:
   - launch: {}
   - wait_stable: { masks: [{x: 1200, y: 0, w: 80, h: 20}] }
   - click: { x: 640, y: 360 }                    # client-area coordinates (physical pixels)
-  - click: { x: 10, y: 10, button: right, double: true }
+  - click: { x: 10, y: 10, button: right, double: true }   # button: left (default) | right | middle
   - mouse_move: { x: 100, y: 100 }
   - drag: { from: [10, 10], to: [200, 10] }
   - scroll: { x: 300, y: 300, dy: -3 }           # wheel notches, + is up

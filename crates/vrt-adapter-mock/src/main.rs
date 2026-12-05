@@ -8,10 +8,12 @@
 //! Launch options (target `options:` in vrt.yaml, or env vars):
 //! * `variant: shift` / `VRT_MOCK_VARIANT=shift` — move the button by 3 px (a visual regression).
 //! * `problem: "..."` — report an environment problem (like a locked screen).
+//! * `VRT_MOCK_RECORD=<JSON array of RecordedEvent>` — claim `record` support and
+//!   hand out these events as if the user had done them (for recorder tests).
 
 use anyhow::{bail, Result};
 use image::{Rgba, RgbaImage};
-use vrt_core::adapter::{Adapter, Capabilities, EnvInfo, InputAction, LaunchSpec, SessionInfo};
+use vrt_core::adapter::{Adapter, Capabilities, EnvInfo, InputAction, LaunchSpec, RecordedEvent, SessionInfo};
 use vrt_core::model::Rect;
 
 const W: u32 = 320;
@@ -27,6 +29,9 @@ struct Mock {
     anim_left: u32,
     variant: String,
     problem: Option<String>,
+    recorded: Vec<RecordedEvent>,
+    /// The scripted events are handed out once per launch.
+    played: bool,
 }
 
 fn fill(img: &mut RgbaImage, x: i32, y: i32, w: i32, h: i32, c: [u8; 4]) {
@@ -83,6 +88,7 @@ impl Adapter for Mock {
             capture_region: true,
             attach: false,
             notes: vec!["simulated target".into()],
+            record: std::env::var_os("VRT_MOCK_RECORD").is_some(),
         })
     }
 
@@ -147,6 +153,41 @@ impl Adapter for Mock {
     fn close(&mut self) -> Result<()> {
         self.running = false;
         Ok(())
+    }
+
+    fn record_start(&mut self) -> Result<()> {
+        self.need()?;
+        let Ok(json) = std::env::var("VRT_MOCK_RECORD") else { bail!("this adapter cannot record input") };
+        if !std::mem::replace(&mut self.played, true) {
+            self.recorded = serde_json::from_str(&json)?;
+        }
+        Ok(())
+    }
+
+    fn record_poll(&mut self) -> Result<Vec<RecordedEvent>> {
+        // Play the user's input into the scene, as the real app would see it.
+        let ev = std::mem::take(&mut self.recorded);
+        for e in &ev {
+            match e {
+                RecordedEvent::MouseUp { x, y, .. } => {
+                    let (bx, by, bw, bh) = BUTTON;
+                    if (bx..bx + bw).contains(x) && (by..by + bh).contains(y) {
+                        self.clicks += 1;
+                    }
+                }
+                RecordedEvent::Key { key, text, .. } => match text {
+                    Some(t) => self.typed += t.chars().count(),
+                    None if key == "n" || key == "right" => self.page += 1,
+                    None => {}
+                },
+                _ => {}
+            }
+        }
+        Ok(ev)
+    }
+
+    fn record_stop(&mut self) -> Result<Vec<RecordedEvent>> {
+        self.record_poll()
     }
 }
 
