@@ -12,6 +12,7 @@ use vrt_core::runner::{AdapterFactory, ProcessAdapterFactory, RunEvent, Runner, 
 use vrt_core::store::{approve, current_user, ApproveFilter, AssetStore, LocalStore, ResultStore};
 
 mod init;
+mod manage;
 mod schedule;
 
 #[derive(Parser)]
@@ -35,13 +36,33 @@ enum Cmd {
     },
     /// Check vrt.yaml and all case files without running anything.
     Validate,
-    /// List cases (or runs with --runs).
+    /// List cases with filters (or runs with --runs).
     List {
-        #[arg(long)]
-        tag: Vec<String>,
+        #[command(flatten)]
+        filter: manage::FilterArgs,
         #[arg(long)]
         runs: bool,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
     },
+    /// Manage cases: show, new, set, tag, mv, rename, cp, rm, history.
+    Case {
+        #[command(subcommand)]
+        cmd: manage::CaseCmd,
+    },
+    /// Manage suites (suites/*.yaml).
+    Suite {
+        #[command(subcommand)]
+        cmd: manage::SuiteCmd,
+    },
+    /// Run history: list, rm, prune.
+    Runs {
+        #[command(subcommand)]
+        cmd: Option<manage::RunsCmd>,
+    },
+    /// Open the desktop app (pixelwarden-gui) on this project.
+    Gui,
     /// Run cases and compare checkpoints with baselines.
     Run {
         /// Case ids to run (default: all).
@@ -204,28 +225,20 @@ fn real_main(cli: Cli) -> Result<i32> {
             println!("{} case files, {bad} problems", entries.len());
             Ok(if bad == 0 { 0 } else { 2 })
         }
-        Cmd::List { tag, runs } => {
+        Cmd::List { filter, runs, json } => {
             let store = open_store(&cli.project)?;
             if runs {
-                for r in store.list_runs()? {
-                    let res = store.load_result(&r)?;
-                    let s = &res.summary;
-                    println!("{r}  {} cases: {} pass, {} fail, {} new, {} error", s.cases, s.passed, s.failed, s.new, s.errors);
-                }
-                return Ok(0);
+                // Oldest first, as before 0.2.0 (scripts take the last line as the latest run).
+                let mut list = vrt_core::catalog::list_runs(&store, 0)?;
+                list.reverse();
+                return manage::print_runs(list, json);
             }
-            for e in store.cases()? {
-                match e.case {
-                    Ok(c) if tag.is_empty() || c.tags.iter().any(|t| tag.contains(t)) => {
-                        let cps = c.steps.iter().filter(|s| s.kind() == "capture").count();
-                        println!("{:<28} {:<12} {:>2} checkpoints  [{}]  {}", c.id, c.target, cps, c.tags.join(","), c.title);
-                    }
-                    Ok(_) => {}
-                    Err(err) => println!("(invalid) {}: {err}", e.path.display()),
-                }
-            }
-            Ok(0)
+            manage::list(&store, &filter, json)
         }
+        Cmd::Case { cmd } => manage::case(&open_store(&cli.project)?, cmd),
+        Cmd::Suite { cmd } => manage::suite(&open_store(&cli.project)?, cmd),
+        Cmd::Runs { cmd } => manage::runs(&open_store(&cli.project)?, cmd),
+        Cmd::Gui => manage::gui(cli.project.clone()),
         Cmd::Run { cases, tag, suite, fail_fast, new_ok, json } => {
             let store = open_store(&cli.project)?;
             let mut factory = ProcessAdapterFactory;
@@ -237,7 +250,7 @@ fn real_main(cli: Cli) -> Result<i32> {
                 }
             };
             let mut runner = Runner { assets: &store, results: &store, factory: &mut factory, on_event: &mut print, fail_fast };
-            let run = runner.run(&Selection { cases, tags: tag, suite })?;
+            let run = runner.run(&Selection { cases, tags: manage::split_list(&tag), suite })?;
             let dir = store.run_dir(&run.run_id);
             report::write_reports(&run, &dir)?;
             if !json {
@@ -376,9 +389,7 @@ fn doctor(project: &Option<PathBuf>) -> Result<i32> {
             if !path.contains("://") {
                 let full = if Path::new(path).is_absolute() { PathBuf::from(path) } else { store.root().join(path) };
                 if full.is_file() {
-                    let sdl = std::fs::read(&full)
-                        .ok()
-                        .and_then(|b| vrt_core::pe::parse(&b).ok().map(|i| vrt_core::pe::detect_sdl(&b, &i).to_string()));
+                    let sdl = std::fs::read(&full).ok().and_then(|b| vrt_core::pe::parse(&b).ok().map(|i| vrt_core::pe::detect_sdl(&b, &i).to_string()));
                     println!("✓ target {name}: {}{}", full.display(), sdl.map(|s| format!(" [{s}]")).unwrap_or_default());
                 } else {
                     problems += 1;

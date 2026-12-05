@@ -2,3 +2,4 @@
 .vrt/
 fixtures/sdl/build*/
 *.log
+crates/vrt-gui/gen/

@@ -70,6 +70,11 @@ pub struct Threshold {
 }
 
 impl Threshold {
+    /// No field set.
+    pub fn is_empty(&self) -> bool {
+        *self == Threshold::default()
+    }
+
     /// `other` wins where it has a value.
     pub fn overlay(&self, other: &Threshold) -> Threshold {
         Threshold {
@@ -219,17 +224,94 @@ pub struct WindowSpec {
     pub y: i32,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Suite {
+    /// Free text shown in `vrt suite list` and the GUI.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
     /// Include cases that have any of these tags.
     #[serde(default)]
     pub tags: Vec<String>,
     /// Include these case ids explicitly.
     #[serde(default)]
     pub cases: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Threshold::is_empty")]
     pub threshold: Threshold,
+}
+
+/// How important a case is. Only used to sort and filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Priority {
+    P0,
+    P1,
+    P2,
+    P3,
+}
+
+impl Priority {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Priority::P0 => "p0",
+            Priority::P1 => "p1",
+            Priority::P2 => "p2",
+            Priority::P3 => "p3",
+        }
+    }
+}
+
+impl std::str::FromStr for Priority {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s.to_ascii_lowercase().as_str() {
+            "p0" | "0" => Ok(Priority::P0),
+            "p1" | "1" => Ok(Priority::P1),
+            "p2" | "2" => Ok(Priority::P2),
+            "p3" | "3" => Ok(Priority::P3),
+            _ => Err(format!("unknown priority {s:?} (p0, p1, p2, p3)")),
+        }
+    }
+}
+
+/// Life cycle of a case. `draft` and `disabled` cases are skipped when a run
+/// selects all cases, by tag or by suite; they still run when named by id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CaseStatus {
+    #[default]
+    Active,
+    Draft,
+    Disabled,
+}
+
+impl CaseStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            CaseStatus::Active => "active",
+            CaseStatus::Draft => "draft",
+            CaseStatus::Disabled => "disabled",
+        }
+    }
+    pub fn is_active(&self) -> bool {
+        *self == CaseStatus::Active
+    }
+}
+
+impl std::str::FromStr for CaseStatus {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s.to_ascii_lowercase().as_str() {
+            "active" => Ok(CaseStatus::Active),
+            "draft" => Ok(CaseStatus::Draft),
+            "disabled" => Ok(CaseStatus::Disabled),
+            _ => Err(format!("unknown status {s:?} (active, draft, disabled)")),
+        }
+    }
+}
+
+fn is_active(s: &CaseStatus) -> bool {
+    s.is_active()
 }
 
 /// One test case file (`cases/**/*.yaml`).
@@ -239,11 +321,24 @@ pub struct Case {
     pub id: String,
     #[serde(default)]
     pub title: String,
+    /// What the case checks and why (free text, may span lines).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<Priority>,
+    #[serde(default, skip_serializing_if = "is_active")]
+    pub status: CaseStatus,
+    /// Person or team responsible for the case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// Free-form metadata, e.g. `requirement: REQ-12`, `ticket: BUG-301`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub meta: BTreeMap<String, String>,
     pub target: String,
     /// Initial variables, usable as `${name}` in string fields.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub vars: BTreeMap<String, String>,
     /// serde_yaml 0.9 writes enums as `!tags`; we want the friendlier `- click: {...}` form.
     #[serde(with = "serde_yaml::with::singleton_map_recursive")]
@@ -268,7 +363,9 @@ pub enum Step {
     /// Close the target.
     Close {},
     /// Sleep.
-    Wait { ms: u64 },
+    Wait {
+        ms: u64,
+    },
     /// Wait until the screen stops changing.
     WaitStable {
         #[serde(default)]
@@ -284,8 +381,16 @@ pub enum Step {
         #[serde(default)]
         double: bool,
     },
-    MouseMove { x: i32, y: i32 },
-    Drag { from: [i32; 2], to: [i32; 2], #[serde(default)] button: MouseButton },
+    MouseMove {
+        x: i32,
+        y: i32,
+    },
+    Drag {
+        from: [i32; 2],
+        to: [i32; 2],
+        #[serde(default)]
+        button: MouseButton,
+    },
     Scroll {
         x: i32,
         y: i32,
@@ -302,7 +407,9 @@ pub enum Step {
         repeat: u32,
     },
     /// Type unicode text.
-    Type { text: String },
+    Type {
+        text: String,
+    },
     /// Find a template image on the screen and click it (layout-independent).
     ClickImage(ClickImage),
     /// Capture a checkpoint and compare it with the baseline.
@@ -366,12 +473,12 @@ pub struct Checkpoint {
     /// Regions excluded from comparison (clock, cursor, ads...).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub masks: Vec<Rect>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     pub algorithm: Algorithm,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Threshold::is_empty")]
     pub threshold: Threshold,
     /// Wait for a stable screen first (default true).
-    #[serde(default = "yes")]
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub stable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stabilize: Option<Stabilize>,
@@ -379,6 +486,14 @@ pub struct Checkpoint {
 
 fn yes() -> bool {
     true
+}
+
+fn is_true(b: &bool) -> bool {
+    *b
+}
+
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -471,10 +586,7 @@ pub fn parse_hex(s: &str) -> Result<Vec<u8>, String> {
     if !clean.len().is_multiple_of(2) {
         return Err(format!("hex payload has odd length: {s:?}"));
     }
-    (0..clean.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&clean[i..i + 2], 16).map_err(|e| format!("bad hex {s:?}: {e}")))
-        .collect()
+    (0..clean.len()).step_by(2).map(|i| u8::from_str_radix(&clean[i..i + 2], 16).map_err(|e| format!("bad hex {s:?}: {e}"))).collect()
 }
 
 /// A validation problem found before running.
@@ -494,8 +606,14 @@ impl std::fmt::Display for Issue {
     }
 }
 
-fn valid_name(s: &str) -> bool {
+/// Rule for case ids, checkpoint names and suite names.
+pub fn valid_name(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.') && !s.starts_with('.')
+}
+
+/// Tags are free text without spaces or commas (commas separate tags on the command line).
+pub fn valid_tag(t: &str) -> bool {
+    !t.is_empty() && !t.contains(',') && !t.chars().any(char::is_whitespace)
 }
 
 impl Case {
@@ -511,6 +629,11 @@ impl Case {
         }
         if self.steps.is_empty() {
             push(None, "case has no steps".into());
+        }
+        for t in &self.tags {
+            if !valid_tag(t) {
+                push(None, format!("tag {t:?} may not be empty or contain spaces or commas"));
+            }
         }
         let mut seen = std::collections::BTreeSet::new();
         let mut launched = false;

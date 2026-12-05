@@ -6,12 +6,39 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-05
+
+Test-case management in the core and CLI, and the first desktop app.
+
 ### Added
+- Desktop app `pixelwarden-gui` (Tauri), installed next to `vrt` by the MSI, `install.ps1`
+  (Start menu entry **pixelwarden**) and the zip/tar.gz packages; `vrt gui` opens it on the
+  current project. It manages cases (search, filters, groups, tags, status, priority, owner,
+  metadata, create/duplicate/rename/move/delete, YAML editor with live validation, run
+  history per case) and suites, starts runs with live progress, and reviews results per
+  checkpoint (side by side, swipe, onion skin, blink, diff, actual, expected; metrics against
+  the threshold; step log). Approving baselines is not in the app yet: use `vrt approve`.
+- Case metadata: `description`, `priority` (p0-p3), `status` (`active`, `draft`, `disabled`),
+  `owner` and free `meta` key/values. Draft and disabled cases only run when named by id.
+- Groups: the folders under `cases/`.
+- Suites in `suites/<name>.yaml` (next to the ones in `vrt.yaml`), with a `description`.
+- `vrt case show|new|set|tag|mv|rename|cp|rm|history|path|groups|tags`,
+  `vrt suite list|show|new|add|remove|describe|rm`, `vrt runs [list|rm|prune]`.
+  `vrt case rename` moves the case's baselines and updates suites in `suites/`.
+- `vrt list` filters: `--group`, `--priority`, `--status`, `--last` (latest result),
+  `--search`, and `--json`. `--tag` takes comma-separated values too.
+- `result.json` records the selection a run was started with (cases, tags, suite).
 - Windows install script `install.ps1` (`irm .../install.ps1 | iex`): installs the
   latest or a given release (`-Version`) for the current user to
   `%LOCALAPPDATA%\Programs\pixelwarden`, adds it to the user PATH, and `-Uninstall`s.
 - Per-user MSI `pixelwarden-windows-v<version>.msi` in the releases (WiX v5), with
   the same install folder and PATH entry as `install.ps1`. Not code-signed yet.
+
+### Changed
+- `vrt list` shows priority, latest result and group instead of the target.
+- Case files written by vrt leave out default capture fields (`algorithm: pixel`,
+  `stable: true`, empty `threshold`).
+- The Linux CI and release builds install WebKitGTK 4.1 for the desktop app.
 
 ## [0.1.2] - 2026-12-05
 

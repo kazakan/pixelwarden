@@ -10,6 +10,9 @@ pixelwarden (VRT) {VERSION} for Windows (see tc-status.md for what has been veri
      vrt run            # now everything should PASS, exit code 0
    Report: .vrt\runs\<run id>\report.html
 
+   Desktop app: bin\pixelwarden-gui.exe (or `vrt gui` in the project folder) to manage
+   cases and suites, start runs and review diffs. Approving stays in the CLI (vrt approve).
+
 3. Regression check: add --bug to args in vrt.yaml and run `vrt run main-screen`; it should FAIL.
 4. SDL linking detection: vrt inspect ..\..\fixtures\sdl\build-win-sdl2-static\vrt_fixture_sdl2.exe
 

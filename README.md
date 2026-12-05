@@ -1,6 +1,6 @@
 # pixelwarden — a general-purpose Visual Regression Test system (VRT)
 
-VRT tests programs **as black boxes**, including ones whose code you can't change (for example compiled SDL2/SDL3 binaries): it launches them, sends input, captures the screen, and compares the captures with approved baselines. It has a Rust core and CLI, a Windows adapter and a Linux (X11) adapter. A GUI (Tauri) is planned.
+VRT tests programs **as black boxes**, including ones whose code you can't change (for example compiled SDL2/SDL3 binaries): it launches them, sends input, captures the screen, and compares the captures with approved baselines. It has a Rust core, a CLI (`vrt`), a desktop app (`pixelwarden-gui`, Tauri) for managing test cases and reviewing diffs, a Windows adapter and a Linux (X11) adapter.
 
 ## Layout
 
@@ -9,6 +9,7 @@ crates/
   vrt-core/             core library: case model (YAML), comparison engine, screen stabilization,
                         adapter protocol (JSON-RPC over stdio), storage, runner, reports
   vrt-cli/              the `vrt` command
+  vrt-gui/              the desktop app `pixelwarden-gui` (Tauri; plain HTML/JS UI in ui/, no build step)
   vrt-adapter-windows/  Windows desktop/SDL black box: Windows.Graphics.Capture + SendInput
   vrt-adapter-x11/      Linux X11 (incl. Xvfb) black box: Composite capture + XTEST input
   vrt-adapter-mock/     fake target app (end-to-end tests)
@@ -23,7 +24,7 @@ Adapters run as separate processes (`vrt-adapter-<name>`) and talk to the core w
 
 ## Install (Windows)
 
-Both ways install for the current user (no admin rights) to `%LOCALAPPDATA%\Programs\pixelwarden` and add its `bin` folder to the user PATH. They use the same folder and PATH entry, so either one can update or remove what the other installed. Open a new terminal afterwards to get `vrt` on PATH.
+Both ways install for the current user (no admin rights) to `%LOCALAPPDATA%\Programs\pixelwarden`, add its `bin` folder to the user PATH and add a **pixelwarden** Start menu entry for the desktop app. They use the same folder, PATH entry and shortcut, so either one can update or remove what the other installed. Open a new terminal afterwards to get `vrt` on PATH.
 
 **PowerShell** (latest release):
 
@@ -38,7 +39,7 @@ A specific version, or uninstall:
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/kazakan/pixelwarden/main/install.ps1))) -Uninstall
 ```
 
-`install.ps1` also takes `-InstallDir`, `-NoPath` and `-ZipPath` (install from a downloaded zip).
+`install.ps1` also takes `-InstallDir`, `-NoPath`, `-NoShortcut` and `-ZipPath` (install from a downloaded zip).
 
 **MSI**: download `pixelwarden-windows-v<version>.msi` from the [releases](../../releases) and run it, or `msiexec /i pixelwarden-windows-v<version>.msi /qn` for a silent install. Uninstall from Settings > Apps. The MSI isn't code-signed yet, so SmartScreen warns: choose "More info > Run anyway".
 
@@ -50,7 +51,7 @@ Install as above, or download `pixelwarden-windows-v<version>.zip` (or `pixelwar
 
 ```powershell
 cargo build --release
-# vrt.exe and vrt-adapter-windows.exe must be in the same folder (target\release).
+# vrt.exe, pixelwarden-gui.exe and vrt-adapter-windows.exe must be in the same folder (target\release).
 vrt init my-tests
 cd my-tests
 # Point targets.app.path in vrt.yaml at the exe to test and edit cases\example.yaml.
@@ -63,13 +64,44 @@ vrt approve --failed  # accept failed checkpoints too when the change is intende
 
 Exit codes: `0` all passed, `1` visual differences (FAIL or NEW), `2` run errors (app failed to start, script failed, screen locked, cancelled, ...).
 
+## Desktop app
+
+`pixelwarden-gui` (Start menu: **pixelwarden**, or `vrt gui` inside a project) works on the same project folder as the CLI and calls the same core code:
+
+- **Cases**: list with search and filters (group, tag, status, priority, latest result), sort, multi-select; create from a template, duplicate, rename (baselines and suites follow), move between groups (drag onto a group), add/remove tags, set status, delete. A details form edits title, description, tags, target, status, priority, owner and free metadata; a YAML editor with live validation edits the whole case and keeps comments. Each case shows its run history.
+- **Suites**: create and edit suites in `suites/<name>.yaml` by tags and by picking cases, with a preview of what a run will include; suites in `vrt.yaml` are shown read-only.
+- **Runs**: start a run of cases, a suite or everything and follow its progress live; browse past runs; **diff review** per checkpoint with side-by-side, swipe, onion skin, blink, diff-only, actual and expected views, fit or 1:1 zoom, metrics against the threshold, and the step log. Keys: ←/→ (or k/j) previous/next checkpoint, 1-7 view modes, f zoom.
+- Approving baselines is not in the app yet: it shows the `vrt approve` command for the checkpoint you are looking at.
+
+On Windows the app needs the WebView2 runtime, which Windows 10/11 already have. On Linux it needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-0`).
+
+## Test-case management
+
+Cases are YAML files under `cases/`; the folders under `cases/` are **groups** (`cases/login/ok.yaml` is in group `login`). Besides `title` and `tags`, a case can carry `description`, `priority` (p0-p3), `status` (`active`, `draft`, `disabled`), `owner` and free `meta` fields. Draft and disabled cases are left out of `vrt run` with no case ids, `--tag` and `--suite`, but still run when named by id. Suites can live in `vrt.yaml` or in `suites/<name>.yaml` (where `vrt suite` and the app write them). Every run records what was selected, so the history shows which suite or tags it ran. See [docs/case-format.md](docs/case-format.md).
+
+```powershell
+vrt list --group login --status active --last fail      # filters: --tag --group --priority --status --last --search, --json
+vrt case new login-ok --group login --tag smoke --priority p1
+vrt case set login-ok --status active --owner qa --meta requirement=REQ-12
+vrt case tag login-ok logout --add regression --remove wip
+vrt case mv login-ok --to auth/login
+vrt case rename login-ok login-success                   # moves baselines, updates suites/*.yaml
+vrt case history login-success
+vrt suite new smoke --tag smoke --case login-success --description "quick checks"
+vrt runs prune --keep 50
+```
+
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `vrt init [dir]` | create a project skeleton (`vrt.yaml`, `cases/`, `scripts/`, `.gitignore`, Git LFS attributes) |
 | `vrt validate` | check all case YAML files without running anything |
-| `vrt list [--tag t]` / `vrt list --runs` | list cases / past runs |
+| `vrt list [--tag t] [--group g] [--status s] [--priority p] [--last v] [-s text] [--json]` | list cases with filters (`--runs`: past runs) |
+| `vrt case show\|new\|set\|tag\|mv\|rename\|cp\|rm\|history\|path\|groups\|tags` | manage cases (see above) |
+| `vrt suite list\|show\|new\|add\|remove\|describe\|rm` | manage suites in `suites/` |
+| `vrt runs [list\|rm\|prune --keep N]` | run history |
+| `vrt gui` | open the desktop app on this project |
 | `vrt run [case...] [--tag t] [--suite s] [--fail-fast] [--new-ok] [--json]` | run and compare; writes `report.html` and `junit.xml` |
 | `vrt approve [--run id] [--case c] [--checkpoint n] [--failed]` | accept captured images as baselines |
 | `vrt report [--run id]` | regenerate a report |
@@ -99,7 +131,7 @@ baselines/<case>/<env>/<checkpoint>.png + .json   (kept in git, with approver, t
 ## Building
 
 ```bash
-cargo build --release            # for the current OS
+cargo build --release            # for the current OS (Linux needs libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev for the app)
 cargo test                       # unit + integration tests (mock adapter); on Linux also the P0 TC tests
 cargo test --test linux_tc       # only the P0 TC tests (needs Xvfb, cmake, SDL2 dev package)
 # Windows exe from Linux
@@ -115,7 +147,7 @@ VRT follows [Semantic Versioning](https://semver.org/). All crates share the wor
 
 ## Roadmap
 
-- GUI (Tauri): case editor, recorder, mask drawing, result review and bulk approval
+- Desktop app: approval, recorder, mask drawing on captures
 - SDL advanced mode: proxy DLL for dynamically linked targets to capture right after Present, virtual clock
 - UI Automation / image-template element targeting
 - Web adapter (TypeScript + Playwright), Android (adb)
