@@ -46,7 +46,8 @@ Assert (-not (Test-Path $dir)) "install folder gone"
 Assert ((Get-PathEntries).Count -eq 0) "PATH entry gone"
 
 # 5. The README one-liner (irm | iex) installs the latest published release.
-Invoke-Expression $script
+# Run it in a fresh scope, as at a prompt (this script's own $Version would clash).
+& { param($s) Invoke-Expression $s } $script
 Assert (Test-Path $vrt) "iex one-liner installed the latest release ($(& $vrt --version))"
 Assert ((Get-PathEntries).Count -eq 1) "iex one-liner added one PATH entry"
 & ([scriptblock]::Create($script)) -Uninstall
