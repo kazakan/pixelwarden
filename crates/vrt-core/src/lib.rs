@@ -6,6 +6,7 @@
 //! so that the CLI and the (future) GUI can share every piece of logic.
 
 pub mod adapter;
+pub mod authoring;
 pub mod cancel;
 pub mod catalog;
 pub mod compare;
@@ -13,6 +14,7 @@ pub mod envkey;
 pub mod model;
 pub mod pe;
 pub mod proc;
+pub mod record;
 pub mod report;
 pub mod result;
 pub mod rpc;

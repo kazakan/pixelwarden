@@ -8,6 +8,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod api;
+mod author;
 
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -16,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use vrt_core::catalog::{CaseFilter, NewCase};
-use vrt_core::model::Suite;
+use vrt_core::model::{Step, Suite, Target};
 use vrt_core::runner::{ProcessAdapterFactory, RunEvent, Runner, Selection};
 use vrt_core::store::{AssetStore, LocalStore, ResultStore};
 
@@ -24,6 +25,7 @@ use vrt_core::store::{AssetStore, LocalStore, ResultStore};
 struct AppState {
     root: Mutex<Option<PathBuf>>,
     running: Arc<AtomicBool>,
+    author: author::Author,
 }
 
 type Res<T> = Result<T, String>;
@@ -139,6 +141,70 @@ fn create_group(state: State<AppState>, group: String) -> Res<()> {
 #[tauri::command]
 fn delete_cases(state: State<AppState>, ids: Vec<String>, baselines: bool) -> Res<Vec<String>> {
     api::delete_cases(&store(&state)?, &ids, baselines).map_err(err)
+}
+
+#[tauri::command]
+fn get_steps(state: State<AppState>, id: String) -> Res<api::CaseSteps> {
+    api::get_steps(&store(&state)?, &id).map_err(err)
+}
+
+#[tauri::command]
+fn set_steps(state: State<AppState>, id: String, steps: Vec<Step>) -> Res<vrt_core::catalog::SaveOutcome> {
+    api::set_steps(&store(&state)?, &id, &steps).map_err(err)
+}
+
+#[tauri::command]
+fn set_target(state: State<AppState>, name: String, target: Target) -> Res<api::ProjectInfo> {
+    let s = store(&state)?;
+    api::set_target(&s, &name, &target).map_err(err)?;
+    api::project_info(&s).map_err(err)
+}
+
+// The step editor's live session. Async so a slow step does not block the window.
+
+#[tauri::command]
+async fn author_open(state: State<'_, AppState>, target: String, case_id: String, vars: Option<std::collections::BTreeMap<String, String>>) -> Res<serde_json::Value> {
+    let s = store(&state)?;
+    let project = s.project().map_err(err)?;
+    let req = author::Req::Open { root: s.root().to_path_buf(), project: Box::new(project), target, case_id, vars: vars.unwrap_or_default() };
+    state.author.call(req)
+}
+
+#[tauri::command]
+async fn author_exec(state: State<'_, AppState>, step: Step) -> Res<serde_json::Value> {
+    state.author.call(author::Req::Exec(Box::new(step)))
+}
+
+#[tauri::command]
+async fn author_frame(state: State<'_, AppState>) -> Res<serde_json::Value> {
+    state.author.call(author::Req::Frame)
+}
+
+#[tauri::command]
+async fn author_record(state: State<'_, AppState>, action: String) -> Res<serde_json::Value> {
+    let req = match action.as_str() {
+        "start" => author::Req::RecordStart,
+        "poll" => author::Req::RecordPoll,
+        "stop" => author::Req::RecordStop,
+        _ => return Err(format!("unknown record action {action}")),
+    };
+    state.author.call(req)
+}
+
+/// Save a region of the live view as `rel` (project-relative PNG) for a `click_image` step.
+#[tauri::command]
+async fn author_save_template(state: State<'_, AppState>, rel: String, rect: vrt_core::model::Rect) -> Res<serde_json::Value> {
+    let s = store(&state)?;
+    let rel_path = PathBuf::from(&rel);
+    if rel_path.components().any(|c| !matches!(c, std::path::Component::Normal(_))) || rel_path.extension().and_then(|e| e.to_str()) != Some("png") {
+        return Err("give a .png path inside the project, like templates/ok-button.png".into());
+    }
+    state.author.call(author::Req::SaveTemplate { path: s.root().join(rel_path), rect })
+}
+
+#[tauri::command]
+async fn author_close(state: State<'_, AppState>) -> Res<serde_json::Value> {
+    state.author.call(author::Req::Close)
 }
 
 #[tauri::command]
@@ -285,8 +351,14 @@ fn main() {
         .manage(AppState::default())
         .register_uri_scheme_protocol("vrt", |ctx, request| {
             let state = ctx.app_handle().state::<AppState>();
-            let root = state.root.lock().unwrap().clone();
             let resp = tauri::http::Response::builder();
+            let path = request.uri().path();
+            if path == "/author/frame.png" || path == "/author/capture.png" {
+                let g = state.author.images.lock().unwrap();
+                let bytes = if path.ends_with("frame.png") { g.frame.clone() } else { g.capture.clone() };
+                return resp.header("Content-Type", "image/png").header("Cache-Control", "no-store").body(bytes).unwrap();
+            }
+            let root = state.root.lock().unwrap().clone();
             let found =
                 root.ok_or_else(|| anyhow::anyhow!("no project")).and_then(|r| api::image_path(&r, request.uri().path())).and_then(|p| Ok(std::fs::read(p)?));
             match found {
@@ -311,6 +383,15 @@ fn main() {
             move_cases,
             create_group,
             delete_cases,
+            get_steps,
+            set_steps,
+            set_target,
+            author_open,
+            author_exec,
+            author_frame,
+            author_record,
+            author_close,
+            author_save_template,
             list_suites,
             save_suite,
             delete_suite,
@@ -326,6 +407,12 @@ fn main() {
             open_in_system,
             reveal_project,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running pixelwarden");
+        .build(tauri::generate_context!())
+        .expect("error while building pixelwarden")
+        .run(|app, ev| {
+            // Close the app a step-editor session launched.
+            if let tauri::RunEvent::Exit = ev {
+                let _ = app.state::<AppState>().author.call(author::Req::Close);
+            }
+        });
 }

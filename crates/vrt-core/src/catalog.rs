@@ -12,7 +12,7 @@
 //! [`set_tags`], [`rename_case`]) rewrite the file from the parsed case, which
 //! drops YAML comments. [`save_case_text`] writes text as given and keeps them.
 
-use crate::model::{Case, CaseStatus, Priority, Project, Step, Suite};
+use crate::model::{Case, CaseStatus, Priority, Project, Step, Suite, Target};
 use crate::result::{RunResult, Summary, Verdict};
 use crate::store::{AssetStore, LocalStore, ResultStore, PROJECT_FILE};
 use anyhow::{anyhow, bail, Context, Result};
@@ -250,7 +250,23 @@ pub fn read_case_text(store: &LocalStore, id: &str) -> Result<(String, String)> 
 
 /// Serialize a case the way `vrt` writes case files.
 pub fn case_to_yaml(c: &Case) -> Result<String> {
-    Ok(serde_yaml::to_string(c)?)
+    let text = serde_yaml::to_string(c)?;
+    Ok(with_steps(&text, &c.steps)?.unwrap_or(text))
+}
+
+/// `text` with its `steps:` block replaced by [`steps_yaml`], if the result
+/// still parses to the same steps.
+fn with_steps(text: &str, steps: &[Step]) -> Result<Option<String>> {
+    let block = steps_yaml(steps)?;
+    let lines: Vec<&str> = text.lines().collect();
+    let Some((a, b)) = top_block(&lines, "steps") else { return Ok(None) };
+    let mut out: Vec<&str> = lines[..a].to_vec();
+    out.extend(block.lines());
+    out.extend(&lines[b..]);
+    let mut s = out.join("\n");
+    s.push('\n');
+    let same = serde_yaml::from_str::<Case>(&s).is_ok_and(|c| c.steps == steps);
+    Ok(same.then_some(s))
 }
 
 fn write_case(path: &Path, c: &Case) -> Result<()> {
@@ -329,9 +345,27 @@ pub struct NewCase {
     pub priority: Option<Priority>,
     pub owner: Option<String>,
     pub description: String,
+    /// Starting steps: `capture` (default: launch, capture `start`, close),
+    /// `launch` (launch, close) or `empty`. Ignored when `steps` is given.
+    pub template: Option<String>,
+    pub steps: Option<Vec<Step>>,
+    /// Status of the new case; default draft.
+    pub status: Option<CaseStatus>,
 }
 
-/// Create `cases/<group>/<id>.yaml` with launch → capture → close steps, as a draft.
+/// The steps of a built-in template (see [`NewCase::template`]).
+pub fn template_steps(name: &str) -> Result<Vec<Step>> {
+    let yaml = match name {
+        "" | "capture" => "[{launch: {}}, {capture: {name: start}}, {close: {}}]",
+        "launch" => "[{launch: {}}, {close: {}}]",
+        "empty" => "[]",
+        other => bail!("unknown template `{other}` (capture, launch, empty)"),
+    };
+    let c: Case = serde_yaml::from_str(&format!("id: x\ntarget: x\nsteps: {yaml}\n"))?;
+    Ok(c.steps)
+}
+
+/// Create `cases/<group>/<id>.yaml` from a template (default launch → capture → close), as a draft.
 pub fn new_case(store: &LocalStore, n: &NewCase) -> Result<SaveOutcome> {
     check_id(&n.id)?;
     let project = store.project()?;
@@ -339,25 +373,22 @@ pub fn new_case(store: &LocalStore, n: &NewCase) -> Result<SaveOutcome> {
         Some(t) => t.clone(),
         None => project.targets.keys().next().cloned().ok_or_else(|| anyhow!("{PROJECT_FILE} has no targets"))?,
     };
-    let yaml = r#"
-steps:
-  - launch: {}
-  - capture: { name: start }
-  - close: {}
-"#;
-    let steps: Case = serde_yaml::from_str(&format!("id: x\ntarget: x\n{yaml}"))?;
+    let steps = match &n.steps {
+        Some(s) => s.clone(),
+        None => template_steps(n.template.as_deref().unwrap_or(""))?,
+    };
     let case = Case {
         id: n.id.clone(),
         title: if n.title.is_empty() { n.id.clone() } else { n.title.clone() },
         description: n.description.clone(),
         tags: n.tags.clone(),
         priority: n.priority,
-        status: CaseStatus::Draft,
+        status: n.status.unwrap_or(CaseStatus::Draft),
         owner: n.owner.clone(),
         meta: BTreeMap::new(),
         target,
         vars: BTreeMap::new(),
-        steps: steps.steps,
+        steps,
     };
     save_case_text(store, None, &n.group, &case_to_yaml(&case)?)
 }
@@ -786,6 +817,151 @@ pub fn last_results(store: &LocalStore) -> Result<BTreeMap<String, LastResult>> 
     Ok(m)
 }
 
+/// Line range `[start, end)` of the top-level `key:` block of YAML text,
+/// without the blank and comment lines that end it (they belong to what follows).
+fn top_block(lines: &[&str], key: &str) -> Option<(usize, usize)> {
+    let start = lines.iter().position(|l| l.strip_prefix(key).is_some_and(|r| r.starts_with(':')))?;
+    let mut end = start + 1;
+    while end < lines.len() {
+        let l = lines[end];
+        if !l.is_empty() && !l.starts_with([' ', '\t', '#', '-']) {
+            break;
+        }
+        end += 1;
+    }
+    while end > start + 1 && (lines[end - 1].trim().is_empty() || lines[end - 1].starts_with('#')) {
+        end -= 1;
+    }
+    Some((start, end))
+}
+
+fn indent_of(l: &str) -> usize {
+    l.len() - l.trim_start_matches(' ').len()
+}
+
+/// A YAML value on one line in flow style: `{x: 10, y: 20}`, `[a, b]`.
+fn flow(v: &serde_yaml::Value) -> Result<String> {
+    use serde_yaml::Value as V;
+    Ok(match v {
+        V::Mapping(m) => {
+            let items: Vec<String> = m.iter().map(|(k, v)| Ok(format!("{}: {}", flow(k)?, flow(v)?))).collect::<Result<_>>()?;
+            format!("{{{}}}", items.join(", "))
+        }
+        V::Sequence(s) => format!("[{}]", s.iter().map(flow).collect::<Result<Vec<_>>>()?.join(", ")),
+        V::String(s) => {
+            // Plain when safe inside flow collections, else double-quoted (JSON escapes are valid YAML).
+            let special = ['{', '}', '[', ']', ',', '#', '&', '*', '!', '|', '>', '\'', '"', '%', '@', '`', '\n', '\t', '\r'];
+            let plain = !s.is_empty()
+                && !s.contains(special)
+                && !s.contains(": ")
+                && !s.ends_with(':')
+                && !s.starts_with(['-', '?', ':', ' '])
+                && !s.ends_with(' ')
+                && serde_yaml::from_str::<V>(s).ok() == Some(V::String(s.clone()));
+            if plain {
+                s.clone()
+            } else {
+                serde_json::to_string(s)?
+            }
+        }
+        other => serde_yaml::to_string(other)?.trim_end().to_string(),
+    })
+}
+
+/// `steps:` with one step per line, the way cases are written by hand:
+/// `  - click: {x: 10, y: 20}`.
+pub fn steps_yaml(steps: &[Step]) -> Result<String> {
+    #[derive(Serialize)]
+    struct S<'a>(#[serde(with = "serde_yaml::with::singleton_map_recursive")] &'a [Step]);
+    let v = serde_yaml::to_value(S(steps))?;
+    let mut out = String::from("steps:\n");
+    for st in v.as_sequence().map(|s| s.as_slice()).unwrap_or_default() {
+        let m = st.as_mapping().ok_or_else(|| anyhow!("step is not a map"))?;
+        let (k, body) = m.iter().next().ok_or_else(|| anyhow!("empty step"))?;
+        out.push_str(&format!("  - {}: {}\n", flow(k)?, flow(body)?));
+    }
+    Ok(out)
+}
+
+/// Replace the steps of a case. Only the `steps:` part of the file is
+/// rewritten, so comments and layout above and below it are kept.
+pub fn set_steps(store: &LocalStore, id: &str, steps: &[Step]) -> Result<SaveOutcome> {
+    let (path, _) = find_case(store, id)?;
+    let text = std::fs::read_to_string(&path)?;
+    // Fall back to rewriting the whole file if the text edit does not give the same case.
+    let new_text = match with_steps(&text, steps)? {
+        Some(t) => t,
+        None => {
+            let mut c: Case = serde_yaml::from_str(&text)?;
+            c.steps = steps.to_vec();
+            case_to_yaml(&c)?
+        }
+    };
+    save_case_text(store, Some(id), "", &new_text)
+}
+
+/// Add or replace target `name` in vrt.yaml. Only that target's lines are
+/// rewritten; the rest of the file (comments included) is kept.
+pub fn set_target(store: &LocalStore, name: &str, target: &Target) -> Result<()> {
+    if !crate::model::valid_name(name) {
+        bail!("bad target name {name:?}: use letters, digits, `-`, `_` or `.`");
+    }
+    let path = store.root().join(PROJECT_FILE);
+    let text = std::fs::read_to_string(&path)?;
+    let lines: Vec<&str> = text.lines().collect();
+    let body = serde_yaml::to_string(target)?;
+    let new_text = match top_block(&lines, "targets") {
+        None => {
+            let mut s = text.clone();
+            if !s.is_empty() && !s.ends_with('\n') {
+                s.push('\n');
+            }
+            s.push_str(&format!("targets:\n  {name}:\n"));
+            for l in body.lines() {
+                s.push_str(&format!("    {l}\n"));
+            }
+            s
+        }
+        Some((a, b)) => {
+            let rest = lines[a]["targets:".len()..].trim();
+            if !rest.is_empty() && !rest.starts_with('#') {
+                bail!("{PROJECT_FILE} writes `targets:` on one line; put each target on its own lines to edit targets here");
+            }
+            let child = lines[a + 1..b].iter().find(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#')).map(|l| indent_of(l)).unwrap_or(2).max(1);
+            let pad = " ".repeat(child);
+            let mut new_lines: Vec<String> = vec![format!("{pad}{name}:")];
+            new_lines.extend(body.lines().map(|l| format!("{pad}  {l}")));
+            // The existing entry: its key line and everything indented deeper.
+            let key_line = (a + 1..b).find(|&i| indent_of(lines[i]) == child && lines[i].trim_start().strip_prefix(name).is_some_and(|r| r.starts_with(':')));
+            let (from, to) = match key_line {
+                Some(i) => {
+                    let mut j = i + 1;
+                    while j < b && (lines[j].trim().is_empty() || indent_of(lines[j]) > child) {
+                        j += 1;
+                    }
+                    while j > i + 1 && lines[j - 1].trim().is_empty() {
+                        j -= 1;
+                    }
+                    (i, j)
+                }
+                None => (b, b),
+            };
+            let mut out: Vec<String> = lines[..from].iter().map(|s| s.to_string()).collect();
+            out.extend(new_lines);
+            out.extend(lines[to..].iter().map(|s| s.to_string()));
+            let mut s = out.join("\n");
+            s.push('\n');
+            s
+        }
+    };
+    let p: Project = serde_yaml::from_str(&new_text).map_err(|e| anyhow!("{PROJECT_FILE} would not parse after adding the target: {e}"))?;
+    if !p.targets.contains_key(name) {
+        bail!("could not add target `{name}` to {PROJECT_FILE}");
+    }
+    std::fs::write(&path, new_text)?;
+    Ok(())
+}
+
 /// Delete all but the newest `keep` runs. Returns the deleted ids.
 pub fn prune_runs(store: &LocalStore, keep: usize) -> Result<Vec<String>> {
     let ids = store.list_runs()?;
@@ -818,6 +994,73 @@ mod tests {
         .unwrap();
         let s = LocalStore::open(d.path()).unwrap();
         (d, s)
+    }
+
+    #[test]
+    fn set_steps_keeps_the_rest_of_the_file() {
+        let (d, s) = project();
+        std::fs::write(d.path().join("cases/a.yaml"), "# head\nid: a\ntarget: app\nsteps:\n  # old\n  - launch: {}\n\n# tail\nvars: {k: v}\n").unwrap();
+        let steps = template_steps("capture").unwrap();
+        set_steps(&s, "a", &steps).unwrap();
+        let t = std::fs::read_to_string(d.path().join("cases/a.yaml")).unwrap();
+        assert!(t.starts_with("# head\nid: a\n"), "{t}");
+        assert!(t.contains("# tail\nvars:"), "{t}");
+        assert!(!t.contains("# old"));
+        assert_eq!(find_case(&s, "a").unwrap().1.steps, steps);
+        // Flow-style steps fall back to a rewrite.
+        set_steps(&s, "b", &steps).unwrap();
+        assert_eq!(find_case(&s, "b").unwrap().1.steps, steps);
+        assert!(template_steps("nope").is_err());
+    }
+
+    #[test]
+    fn steps_are_written_one_per_line() {
+        let c: Case = serde_yaml::from_str(
+            r#"id: x
+target: t
+steps:
+  - launch: {}
+  - click: {x: 10, y: 20}
+  - click: {x: 1, y: 2, button: right, double: true}
+  - type: {text: "a: b, {c} 'q' \"dq\" #x\nline2"}
+  - type: {text: "123"}
+  - type: {text: "안녕 hello"}
+  - key: {key: ctrl+s, repeat: 3}
+  - scroll: {x: 5, y: 5, dy: -2}
+  - capture: {name: start, region: {x: 1, y: 2, w: 3, h: 4}, masks: [{x: 0, y: 0, w: 1, h: 1}], stable: false}
+  - script: {run: [python, "scripts/a b.py", --flag]}
+  - wait_stable: {}
+"#,
+        )
+        .unwrap();
+        let y = steps_yaml(&c.steps).unwrap();
+        assert!(y.contains("  - click: {x: 10, y: 20}\n"), "{y}");
+        assert!(y.contains("  - key: {key: ctrl+s, repeat: 3}\n"), "{y}");
+        assert!(y.contains("  - type: {text: '123'}\n") || y.contains("  - type: {text: \"123\"}\n"), "{y}");
+        assert!(y.contains("  - type: {text: 안녕 hello}\n"), "{y}");
+        assert!(y.contains("  - wait_stable: {}\n"), "{y}");
+        let back: Case = serde_yaml::from_str(&format!("id: x\ntarget: t\n{y}")).unwrap();
+        assert_eq!(back.steps, c.steps);
+    }
+
+    #[test]
+    fn set_target_edits_only_that_target() {
+        let (d, s) = project();
+        let t: Target = serde_yaml::from_str("adapter: windows\npath: C:/x/app.exe\nargs: [--demo]\n").unwrap();
+        set_target(&s, "new", &t).unwrap();
+        set_target(&s, "app", &serde_yaml::from_str("adapter: mock\noptions: {variant: shift}\n").unwrap()).unwrap();
+        let text = std::fs::read_to_string(d.path().join("vrt.yaml")).unwrap();
+        assert!(text.starts_with("# keep me\n"));
+        assert!(text.contains("suites:\n  legacy"), "{text}");
+        let p = s.project().unwrap();
+        assert_eq!(p.targets["new"].path.as_deref(), Some("C:/x/app.exe"));
+        assert_eq!(p.targets["app"].options["variant"], "shift");
+        assert!(set_target(&s, "bad name", &t).is_err());
+        std::fs::write(d.path().join("vrt.yaml"), "name: t\ntargets: {app: {adapter: mock}}\n").unwrap();
+        assert!(set_target(&s, "x", &t).is_err());
+        std::fs::write(d.path().join("vrt.yaml"), "name: t\n").unwrap();
+        set_target(&s, "x", &t).unwrap();
+        assert!(s.project().unwrap().targets.contains_key("x"));
     }
 
     fn fake_run(s: &LocalStore, verdicts: &[(&str, Verdict)]) -> String {

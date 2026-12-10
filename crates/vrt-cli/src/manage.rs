@@ -91,7 +91,7 @@ pub enum CaseCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Create a case from the template (launch, capture, close) as a draft.
+    /// Create a case from a template as a draft.
     New {
         id: String,
         #[arg(long)]
@@ -109,6 +109,9 @@ pub enum CaseCmd {
         owner: Option<String>,
         #[arg(long, default_value = "")]
         description: String,
+        /// Starting steps: `capture` (launch, capture start, close), `launch` (launch, close) or `empty`.
+        #[arg(long, default_value = "capture")]
+        template: String,
     },
     /// Change metadata fields (rewrites the file; YAML comments are not kept).
     Set {
@@ -165,6 +168,15 @@ pub enum CaseCmd {
         limit: usize,
         #[arg(long)]
         json: bool,
+    },
+    /// Launch the target and record what you do in its window as steps
+    /// (adapters that can record: windows). Type `c [name]` + Enter to add a
+    /// checkpoint, Enter alone to stop. The steps go before the final `close`.
+    Record {
+        id: String,
+        /// Insert after this step number (1-based) instead of before the final close.
+        #[arg(long)]
+        after: Option<usize>,
     },
     /// Print the path of a case file (to open it in an editor).
     Path { id: String },
@@ -226,10 +238,21 @@ pub fn case(store: &LocalStore, cmd: CaseCmd) -> Result<i32> {
             }
             Ok(0)
         }
-        CaseCmd::New { id, title, group, target, tag, priority, owner, description } => {
+        CaseCmd::New { id, title, group, target, tag, priority, owner, description, template } => {
             let out = catalog::new_case(
                 store,
-                &NewCase { id, title: title.unwrap_or_default(), group, target, tags: split_list(&tag), priority, owner, description },
+                &NewCase {
+                    id,
+                    title: title.unwrap_or_default(),
+                    group,
+                    target,
+                    tags: split_list(&tag),
+                    priority,
+                    owner,
+                    description,
+                    template: Some(template),
+                    ..Default::default()
+                },
             )?;
             println!("created {} (status: draft; set `status: active` or run `vrt case set {} --status active` when it is ready)", out.path, out.id);
             print_notes(&out.notes, &out.issues);
@@ -315,6 +338,7 @@ pub fn case(store: &LocalStore, cmd: CaseCmd) -> Result<i32> {
             }
             Ok(0)
         }
+        CaseCmd::Record { id, after } => record(store, &id, after),
         CaseCmd::History { id, limit, json } => {
             let h = catalog::case_history(store, &id, limit)?;
             if json {
@@ -613,5 +637,75 @@ pub fn gui(project: Option<PathBuf>) -> Result<i32> {
         None => LocalStore::discover(&std::env::current_dir()?).map(|s| s.root().to_path_buf()).unwrap_or_else(|_| std::env::current_dir().unwrap_or_default()),
     };
     std::process::Command::new(path).arg(root).spawn()?;
+    Ok(0)
+}
+
+fn record(store: &LocalStore, id: &str, after: Option<usize>) -> Result<i32> {
+    use std::io::BufRead;
+    use vrt_core::model::{Checkpoint, Step};
+    let (_, case) = catalog::find_case(store, id)?;
+    let project = store.project()?;
+    let mut s = vrt_core::authoring::AuthorSession::open(store.root(), &project, &case.target, &case.id, &case.vars, &mut vrt_core::runner::ProcessAdapterFactory)?;
+    if !s.caps.record {
+        bail!("the `{}` adapter cannot record input; use the step editor in the app (`vrt gui`) to click and type on a live view", s.caps.adapter);
+    }
+    let info = s.exec(&Step::Launch {})?;
+    eprintln!("launched: {}", info.message);
+    let mut names: Vec<String> = case.steps.iter().filter_map(|st| if let Step::Capture(c) = st { Some(c.name.clone()) } else { None }).collect();
+    let mut recorded: Vec<Step> = Vec::new();
+    s.record_start()?;
+    eprintln!("recording: use the app window. `c [name]` + Enter adds a checkpoint, Enter alone stops.");
+    for line in std::io::stdin().lock().lines() {
+        let line = line?;
+        let line = line.trim();
+        if line.is_empty() {
+            break;
+        }
+        let Some(rest) = line.strip_prefix('c').map(str::trim) else {
+            eprintln!("? `c [name]` adds a checkpoint, Enter alone stops");
+            continue;
+        };
+        recorded.extend(s.record_stop()?);
+        let name = if rest.is_empty() {
+            (1..).map(|i| if i == 1 { "start".to_string() } else { format!("screen{i}") }).find(|n| !names.contains(n)).unwrap()
+        } else {
+            rest.to_string()
+        };
+        names.push(name.clone());
+        recorded.push(Step::Capture(Checkpoint {
+            name: name.clone(),
+            region: None,
+            masks: vec![],
+            algorithm: Default::default(),
+            threshold: Default::default(),
+            stable: true,
+            stabilize: None,
+        }));
+        eprintln!("+ checkpoint {name}");
+        s.record_start()?;
+    }
+    recorded.extend(s.record_stop()?);
+    s.close();
+    if recorded.is_empty() {
+        eprintln!("nothing recorded; {id} unchanged");
+        return Ok(0);
+    }
+    let mut steps = case.steps.clone();
+    let at = match after {
+        Some(n) => n.min(steps.len()),
+        None => match steps.last() {
+            Some(Step::Close {}) => steps.len() - 1,
+            _ => steps.len(),
+        },
+    };
+    let n = recorded.len();
+    for (i, st) in recorded.into_iter().enumerate() {
+        steps.insert(at + i, st);
+    }
+    let out = catalog::set_steps(store, id, &steps)?;
+    println!("recorded {n} step(s) into {} (steps {}-{})", out.path, at + 1, at + n);
+    for i in &out.issues {
+        println!("  ! {i}");
+    }
     Ok(0)
 }

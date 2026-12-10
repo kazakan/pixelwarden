@@ -609,3 +609,56 @@ fn win_inspect_sdl_linking() {
         assert!(o.text.contains(want), "{exe}: want {want}: {}", o.text);
     }
 }
+
+// ---------------------------------------------------------------- recording
+
+/// The step editor's recorder: input that reaches the target window (here
+/// sent by a second adapter, standing in for the user) comes back as steps
+/// in client coordinates; input elsewhere is ignored.
+#[test]
+fn win_rec_01_records_input_in_the_target() {
+    need_desktop!();
+    use vrt_core::adapter::{Adapter, InputAction, LaunchSpec};
+    use vrt_core::model::{MouseButton, Step};
+    let m = marker("rec01");
+    let exe = ensure_built("vrt-adapter-windows", "vrt-adapter-windows.exe");
+    let tmp = tempfile::tempdir().unwrap();
+    // Injected input is normally skipped (it is how replays look); keep it for this test.
+    std::env::set_var("VRT_RECORD_INJECTED", "1");
+    let mut rec = vrt_core::rpc::RpcAdapter::spawn("windows", &exe, tmp.path()).unwrap();
+    std::env::remove_var("VRT_RECORD_INJECTED");
+    assert!(rec.capabilities().unwrap().record);
+    let spec = LaunchSpec {
+        path: Some(fixture(Sdl::Two).display().to_string()),
+        args: vec!["--title".into(), m.clone(), "--anim".into(), "0".into()],
+        window: Some(serde_json::from_str(r#"{"width": 640, "height": 480, "x": 50, "y": 50}"#).unwrap()),
+        startup_timeout_ms: 15000,
+        ..Default::default()
+    };
+    rec.launch(&spec).unwrap();
+    rec.record_start().unwrap();
+    let mut user = vrt_core::rpc::RpcAdapter::spawn("windows", &exe, tmp.path()).unwrap();
+    user.launch(&LaunchSpec { window_title: Some(m.clone()), startup_timeout_ms: 5000, ..Default::default() }).unwrap();
+    user.input(&InputAction::Click { x: 100, y: 120, button: MouseButton::Left, double: false }).unwrap();
+    user.input(&InputAction::Type { text: "ab".into() }).unwrap();
+    user.input(&InputAction::Key { key: "enter".into() }).unwrap();
+    user.input(&InputAction::Drag { from: [300, 200], to: [400, 260], button: MouseButton::Left }).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let events = rec.record_stop().unwrap();
+    let _ = user.shutdown();
+    rec.close().unwrap();
+    let _ = rec.shutdown();
+    let steps = vrt_core::record::to_steps(&events, &Default::default());
+    let near = |a: i32, b: i32| (a - b).abs() <= 2;
+    assert!(
+        matches!(steps.first(), Some(Step::Click { x, y, button: MouseButton::Left, double: false }) if near(*x, 100) && near(*y, 120)),
+        "{steps:?} from {events:?}"
+    );
+    assert!(steps.contains(&Step::Type { text: "ab".into() }), "{steps:?}");
+    assert!(steps.contains(&Step::Key { key: "enter".into(), repeat: 1 }), "{steps:?}");
+    assert!(
+        steps.iter().any(|s| matches!(s, Step::Drag { from, to, .. } if near(from[0], 300) && near(from[1], 200) && near(to[0], 400) && near(to[1], 260))),
+        "{steps:?}"
+    );
+    assert_gone(&m);
+}

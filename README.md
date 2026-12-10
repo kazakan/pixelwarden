@@ -68,6 +68,13 @@ Exit codes: `0` all passed, `1` visual differences (FAIL or NEW), `2` run errors
 
 `pixelwarden-gui` (Start menu: **pixelwarden**, or `vrt gui` inside a project) works on the same project folder as the CLI and calls the same core code:
 
+- **New case wizard**: start from "record a flow", "capture the first screen", a copy of another case, or an empty case. Pick the program to test with a file dialog: the wizard adds the target to `vrt.yaml` (keeping its comments) or fixes the example path that `vrt init` leaves there. After **New project…** the wizard opens by itself.
+- **Step editor and recorder** (**Edit steps** on a case): the app under test runs live next to the step list.
+  - With **Record** on, clicks, double clicks, drags, the wheel and typing on the live view (IME text included) are sent to the app and added as steps after the selected one.
+  - **Record in app window** (Windows adapter) records what you do in the real app window instead, with low-level hooks; input the app sends itself (replays) is not recorded.
+  - **Capture** adds a checkpoint; **Capture region** lets you drag the region first. Masks, click points and drag ends are picked on the screenshot, and the selected step is drawn over the live view.
+  - The step palette adds any step, and steps can be reordered, duplicated, deleted or edited as JSON. **Run step** (F10, or double-click) and **Run to here** run steps against the live app; **Make from live view** saves a `click_image` template from a dragged region.
+  - **Save** (Ctrl+S) rewrites only the `steps:` part of the case file, one step per line, so comments above it stay.
 - **Cases**: list with search and filters (group, tag, status, priority, latest result), sort, multi-select; create from a template, duplicate, rename (baselines and suites follow), move between groups (drag onto a group), add/remove tags, set status, delete. A details form edits title, description, tags, target, status, priority, owner and free metadata; a YAML editor with live validation edits the whole case and keeps comments. Each case shows its run history.
 - **Suites**: create and edit suites in `suites/<name>.yaml` by tags and by picking cases, with a preview of what a run will include; suites in `vrt.yaml` are shown read-only.
 - **Runs**: start a run of cases, a suite or everything and follow its progress live; browse past runs; **diff review** per checkpoint with side-by-side, swipe, onion skin, blink, diff-only, actual and expected views, fit or 1:1 zoom, metrics against the threshold, and the step log. Keys: ←/→ (or k/j) previous/next checkpoint, 1-7 view modes, f zoom.
@@ -87,6 +94,8 @@ vrt case tag login-ok logout --add regression --remove wip
 vrt case mv login-ok --to auth/login
 vrt case rename login-ok login-success                   # moves baselines, updates suites/*.yaml
 vrt case history login-success
+vrt case new checkout --template launch                  # templates: capture (default), launch, empty
+vrt case record checkout                                 # launch the app, record what you do in its window (Windows)
 vrt suite new smoke --tag smoke --case login-success --description "quick checks"
 vrt var set server 127.0.0.1:47001                       # project variable in vars.yaml, used as ${server}
 vrt run --suite nightly --var server=10.0.0.5:47001      # override it for one run
@@ -101,6 +110,7 @@ vrt runs prune --keep 50
 | `vrt validate` | check all case YAML files and the project variables without running anything |
 | `vrt list [--tag t] [--group g] [--status s] [--priority p] [--last v] [-s text] [--json]` | list cases with filters (`--runs`: past runs) |
 | `vrt case show\|new\|set\|tag\|mv\|rename\|cp\|rm\|history\|path\|groups\|tags` | manage cases (see above) |
+| `vrt case record <id> [--after N]` | launch the target and record clicks, drags, wheel and keys in its window as steps; `c [name]` + Enter adds a checkpoint, Enter stops (Windows adapter) |
 | `vrt suite list\|show\|new\|add\|remove\|describe\|rm` | manage suites in `suites/` |
 | `vrt var list\|set\|rm` | project variables in `vars.yaml` (`list` also shows those in `vrt.yaml`) |
 | `vrt runs [list\|rm\|prune --keep N]` | run history |
@@ -150,7 +160,7 @@ VRT follows [Semantic Versioning](https://semver.org/). All crates share the wor
 
 ## Roadmap
 
-- Desktop app: approval, recorder, mask drawing on captures
+- Desktop app: approval; recording in the app window on Linux (X11)
 - SDL advanced mode: proxy DLL for dynamically linked targets to capture right after Present, virtual clock
 - UI Automation / image-template element targeting
 - Web adapter (TypeScript + Playwright), Android (adb)

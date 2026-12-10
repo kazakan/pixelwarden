@@ -349,6 +349,7 @@ impl Adapter for X11Adapter {
             capture_region: true,
             attach: true,
             notes: vec![format!("capture: XGetImage{}; input: XTEST", if self.composite { " via XComposite" } else { "" })],
+            record: false,
         })
     }
 

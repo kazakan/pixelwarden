@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 use vrt_core::catalog::{self, CaseFilter, CaseInfo, CaseRun, NewCase, RunInfo, SaveOutcome, SuiteInfo};
-use vrt_core::model::{Case, CaseStatus, Priority, Suite};
+use vrt_core::model::{Case, CaseStatus, Priority, Step, Suite, Target};
 use vrt_core::result::RunResult;
 use vrt_core::store::{AssetStore, LocalStore, ResultStore};
 
@@ -17,6 +17,18 @@ pub struct ProjectInfo {
     pub name: String,
     pub targets: Vec<String>,
     pub suites: Vec<String>,
+    /// The targets as written in vrt.yaml, for the wizard.
+    pub target_specs: BTreeMap<String, Target>,
+    /// The adapter for desktop apps on this OS.
+    pub default_adapter: String,
+}
+
+pub fn default_adapter() -> &'static str {
+    if cfg!(windows) {
+        "windows"
+    } else {
+        "x11"
+    }
 }
 
 pub fn project_info(store: &LocalStore) -> Result<ProjectInfo> {
@@ -26,6 +38,8 @@ pub fn project_info(store: &LocalStore) -> Result<ProjectInfo> {
         name: p.name,
         targets: p.targets.keys().cloned().collect(),
         suites: p.suites.keys().cloned().collect(),
+        target_specs: p.targets,
+        default_adapter: default_adapter().into(),
     })
 }
 
@@ -101,6 +115,32 @@ pub fn update_meta(store: &LocalStore, id: &str, m: MetaEdit) -> Result<()> {
         Ok(())
     })?;
     Ok(())
+}
+
+/// The parts of a case the step editor needs.
+#[derive(Debug, Serialize)]
+pub struct CaseSteps {
+    pub id: String,
+    pub target: String,
+    pub vars: BTreeMap<String, String>,
+    pub steps: Vec<Step>,
+}
+
+pub fn get_steps(store: &LocalStore, id: &str) -> Result<CaseSteps> {
+    let (_, c) = catalog::find_case(store, id)?;
+    Ok(CaseSteps { id: c.id, target: c.target, vars: c.vars, steps: c.steps })
+}
+
+pub fn set_steps(store: &LocalStore, id: &str, steps: &[Step]) -> Result<SaveOutcome> {
+    catalog::set_steps(store, id, steps)
+}
+
+/// Add or replace a target in vrt.yaml (the wizard's "new app").
+pub fn set_target(store: &LocalStore, name: &str, target: &Target) -> Result<()> {
+    if target.adapter.trim().is_empty() {
+        bail!("pick an adapter");
+    }
+    catalog::set_target(store, name, target)
 }
 
 pub fn save_case_text(store: &LocalStore, existing: Option<&str>, group: &str, text: &str) -> Result<SaveOutcome> {
@@ -229,6 +269,14 @@ mod tests {
         assert!(save_suite(&s, None, "s1", &Suite::default()).is_err());
         save_suite(&s, Some("s1"), "s2", &Suite::default()).unwrap();
         assert_eq!(list_suites(&s).unwrap().iter().map(|x| x.name.clone()).collect::<Vec<_>>(), vec!["s2"]);
+        let st = get_steps(&s, "b").unwrap();
+        assert_eq!(st.steps.len(), 3);
+        set_steps(&s, "b", &st.steps[..1]).unwrap();
+        assert_eq!(get_steps(&s, "b").unwrap().steps.len(), 1);
+        let t: Target = serde_json::from_str(r#"{"adapter":"windows","path":"C:/app.exe"}"#).unwrap();
+        set_target(&s, "app2", &t).unwrap();
+        assert_eq!(project_info(&s).unwrap().target_specs["app2"].path.as_deref(), Some("C:/app.exe"));
+        assert!(set_target(&s, "x", &serde_json::from_str(r#"{"adapter":" "}"#).unwrap()).is_err());
         delete_cases(&s, &["a".into(), "b".into()], true).unwrap();
         assert_eq!(list_cases(&s, &CaseFilter::default()).unwrap().total, 0);
         assert!(get_run(&s, "../x").is_err());
