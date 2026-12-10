@@ -56,6 +56,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: manage::SuiteCmd,
     },
+    /// Project variables (vrt.yaml `vars:` and vars.yaml): list, set, rm.
+    Var {
+        #[command(subcommand)]
+        cmd: manage::VarCmd,
+    },
     /// Run history: list, rm, prune.
     Runs {
         #[command(subcommand)]
@@ -79,6 +84,10 @@ enum Cmd {
         /// Print events as JSON lines instead of text.
         #[arg(long)]
         json: bool,
+        /// Set a variable for this run only, overriding project and case
+        /// values (repeatable): --var host=10.0.0.5
+        #[arg(long = "var", value_name = "NAME=VALUE")]
+        vars: Vec<String>,
     },
     /// Accept actual images of a run as the new baselines.
     Approve {
@@ -217,6 +226,10 @@ fn real_main(cli: Cli) -> Result<i32> {
                     }
                 }
             }
+            for p in project.validate_vars() {
+                bad += 1;
+                println!("✗ project variables: {p}");
+            }
             for (name, t) in project.targets.iter().map(|(n, t)| (n, t.for_os(std::env::consts::OS))) {
                 if vrt_core::rpc::find_adapter(&t.adapter).is_none() {
                     println!("! target `{name}`: adapter `{}` not found (run would fail)", t.adapter);
@@ -237,9 +250,11 @@ fn real_main(cli: Cli) -> Result<i32> {
         }
         Cmd::Case { cmd } => manage::case(&open_store(&cli.project)?, cmd),
         Cmd::Suite { cmd } => manage::suite(&open_store(&cli.project)?, cmd),
+        Cmd::Var { cmd } => manage::var(&open_store(&cli.project)?, cmd),
         Cmd::Runs { cmd } => manage::runs(&open_store(&cli.project)?, cmd),
         Cmd::Gui => manage::gui(cli.project.clone()),
-        Cmd::Run { cases, tag, suite, fail_fast, new_ok, json } => {
+        Cmd::Run { cases, tag, suite, fail_fast, new_ok, json, vars } => {
+            let vars = vars.iter().map(|a| vrt_core::vars::parse_assignment(a).map_err(|e| anyhow!("--var: {e}"))).collect::<Result<_>>()?;
             let store = open_store(&cli.project)?;
             let mut factory = ProcessAdapterFactory;
             let mut print = |ev: &RunEvent| {
@@ -250,7 +265,7 @@ fn real_main(cli: Cli) -> Result<i32> {
                 }
             };
             let mut runner = Runner { assets: &store, results: &store, factory: &mut factory, on_event: &mut print, fail_fast };
-            let run = runner.run(&Selection { cases, tags: manage::split_list(&tag), suite })?;
+            let run = runner.run(&Selection { cases, tags: manage::split_list(&tag), suite, vars })?;
             let dir = store.run_dir(&run.run_id);
             report::write_reports(&run, &dir)?;
             if !json {

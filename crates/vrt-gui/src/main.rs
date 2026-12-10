@@ -222,6 +222,36 @@ fn delete_suite(state: State<AppState>, name: String) -> Res<()> {
     vrt_core::catalog::delete_suite(&store(&state)?, &name).map_err(err)
 }
 
+#[derive(serde::Serialize)]
+struct VarList {
+    vars: Vec<vrt_core::catalog::VarInfo>,
+    problems: Vec<String>,
+}
+
+#[tauri::command]
+fn list_vars(state: State<AppState>) -> Res<VarList> {
+    let (vars, problems) = vrt_core::catalog::list_vars(&store(&state)?).map_err(err)?;
+    Ok(VarList { vars, problems })
+}
+
+/// Set a variable in vars.yaml; renames when `old_name` differs. Returns the
+/// problems of the project variables afterwards.
+#[tauri::command]
+fn set_var(state: State<AppState>, old_name: Option<String>, name: String, value: String) -> Res<Vec<String>> {
+    let s = store(&state)?;
+    let problems = vrt_core::catalog::set_var(&s, &name, &value).map_err(err)?;
+    if let Some(old) = old_name.filter(|o| o != &name) {
+        vrt_core::catalog::remove_var(&s, &old).map_err(err)?;
+        return s.project().map(|p| p.validate_vars()).map_err(err);
+    }
+    Ok(problems)
+}
+
+#[tauri::command]
+fn delete_var(state: State<AppState>, name: String) -> Res<bool> {
+    vrt_core::catalog::remove_var(&store(&state)?, &name).map_err(err)
+}
+
 #[tauri::command]
 fn list_runs(state: State<AppState>, limit: usize) -> Res<Vec<vrt_core::catalog::RunInfo>> {
     api::list_runs(&store(&state)?, limit).map_err(err)
@@ -239,6 +269,9 @@ fn delete_run(state: State<AppState>, run_id: String) -> Res<()> {
 
 #[derive(Deserialize)]
 struct RunRequest {
+    /// Variables for this run only.
+    #[serde(default)]
+    vars: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     cases: Vec<String>,
     #[serde(default)]
@@ -266,7 +299,7 @@ fn start_run(app: tauri::AppHandle, state: State<AppState>, req: RunRequest) -> 
             let _ = app2.emit("run-event", ev);
         };
         let mut runner = Runner { assets: &s, results: &s, factory: &mut factory, on_event: &mut on_event, fail_fast: req.fail_fast };
-        let res = runner.run(&Selection { cases: req.cases, tags: req.tags, suite: req.suite });
+        let res = runner.run(&Selection { cases: req.cases, tags: req.tags, suite: req.suite, vars: req.vars });
         match res {
             Ok(run) => {
                 let _ = vrt_core::report::write_reports(&run, &s.run_dir(&run.run_id));
@@ -362,6 +395,9 @@ fn main() {
             list_suites,
             save_suite,
             delete_suite,
+            list_vars,
+            set_var,
+            delete_var,
             list_runs,
             get_run,
             delete_run,

@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-10
+
 Easier test-case authoring.
 
 ### Added
@@ -33,6 +35,35 @@ Easier test-case authoring.
 ### Changed
 - Case files written by `vrt` and the app put one step per line (`- click: {x: 10, y: 20}`)
   and leave out default values (`button: left`, `double: false`, `repeat: 1`, ...).
+
+## [0.3.0] - 2026-12-10
+
+Project variables shared by all cases.
+
+### Added
+- Project variables: `vars:` in `vrt.yaml`, or `vars.yaml` at the project root (a flat
+  `name: value` map). They work as `${name}` in every case, like case variables, and scripts
+  get them as `VRT_<NAME>`. A case's own `vars` override them. Values may refer to other
+  variables (`server: "${host}:${port}"`); references are resolved after the layers are
+  merged, so a case that changes `port` changes `server` too.
+- `vrt var list|set|rm`: manage `vars.yaml` (`list` also shows the variables in `vrt.yaml`).
+- `vrt run --var NAME=VALUE` (repeatable): override project and case variables for one run.
+  The values are recorded in `result.json` with the selection.
+- **Variables** tab in the desktop app: add, edit and delete variables in `vars.yaml`; the ones
+  in `vrt.yaml` are shown read-only. Problems (cycles, built-in names) are listed above the table.
+- `vrt validate`, the app's YAML check and `vrt run` report variable problems: built-in names
+  (`run_id`, `case_id`, `artifact_dir`, `project_dir`, `pid`, `window`), invalid names, unknown
+  references and cycles.
+
+### Changed
+- `${name}` is now expanded in target `path`, `args`, `cwd`, `env` values and `window_title`
+  (with the case's variables), so a target can use project variables such as an install folder.
+  Write `$${` for a literal `${`.
+- Variable values in YAML may be numbers or booleans (`port: 47001`); they are kept as text.
+  Before, they had to be quoted strings.
+- A case that defines a built-in variable name is now invalid. Before, the case value was
+  silently ignored. Variable names must use letters, digits, `_`, `-` and `.` and start with a
+  letter or `_`.
 
 ## [0.2.0] - 2026-12-05
 
@@ -130,6 +161,10 @@ JSON-RPC adapter protocol, Windows adapter (Windows.Graphics.Capture + SendInput
 Linux X11 adapter (Composite + XTEST), mock adapter, SDL fixture app, and the P0
 system test cases automated on Linux.
 
-[Unreleased]: https://github.com/kazakan/pixelwarden/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/kazakan/pixelwarden/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/kazakan/pixelwarden/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/kazakan/pixelwarden/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/kazakan/pixelwarden/compare/v0.1.2...v0.2.0
+[0.1.2]: https://github.com/kazakan/pixelwarden/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/kazakan/pixelwarden/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/kazakan/pixelwarden/releases/tag/v0.1.0

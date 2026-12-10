@@ -296,3 +296,10 @@ details.json textarea { width: 100%; min-height: 140px; font-family: Consolas, m
 .choice span { color: var(--muted); font-size: 12px; }
 .wiz .form { grid-template-columns: 110px 1fr; }
 .wiz .row input { flex: 1; min-width: 0; }
+/* Project variables */
+.vars-head { display: flex; align-items: center; gap: 12px; }
+.vars-head h2 { margin: 0; font-size: 16px; }
+.grid.vars { margin-top: 10px; max-width: 900px; }
+.grid.vars td.v { font-family: Consolas, monospace; word-break: break-all; }
+.grid.vars input { width: 100%; box-sizing: border-box; font-family: Consolas, monospace; }
+.grid.vars td.act { white-space: nowrap; width: 1%; }

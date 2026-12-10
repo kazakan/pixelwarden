@@ -22,6 +22,11 @@ pub struct Project {
     /// Named suites: which cases to run together.
     #[serde(default)]
     pub suites: BTreeMap<String, Suite>,
+    /// Project variables, usable as `${name}` in every case and in target
+    /// fields. Also read from `vars.yaml` (see [`crate::store::VARS_FILE`]).
+    /// A case's own `vars` override them.
+    #[serde(default, deserialize_with = "crate::vars::scalar_map::deserialize", skip_serializing_if = "BTreeMap::is_empty")]
+    pub vars: BTreeMap<String, String>,
 }
 
 pub fn default_env_key() -> String {
@@ -337,8 +342,9 @@ pub struct Case {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub meta: BTreeMap<String, String>,
     pub target: String,
-    /// Initial variables, usable as `${name}` in string fields.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    /// Case variables, usable as `${name}` in string fields. They override
+    /// project variables of the same name.
+    #[serde(default, deserialize_with = "crate::vars::scalar_map::deserialize", skip_serializing_if = "BTreeMap::is_empty")]
     pub vars: BTreeMap<String, String>,
     /// serde_yaml 0.9 writes enums as `!tags`; we want the friendlier `- click: {...}` form.
     #[serde(with = "serde_yaml::with::singleton_map_recursive")]
@@ -620,6 +626,15 @@ pub fn valid_tag(t: &str) -> bool {
     !t.is_empty() && !t.contains(',') && !t.chars().any(char::is_whitespace)
 }
 
+impl Project {
+    /// Static checks of the project variables (names, built-in clashes,
+    /// cycles). References to names the project does not define are checked
+    /// per case, because a case may define them.
+    pub fn validate_vars(&self) -> Vec<String> {
+        crate::vars::check_definitions(&[&self.vars], true)
+    }
+}
+
 impl Case {
     /// Static checks that don't need an adapter.
     pub fn validate(&self, project: &Project) -> Vec<Issue> {
@@ -633,6 +648,15 @@ impl Case {
         }
         if self.steps.is_empty() {
             push(None, "case has no steps".into());
+        }
+        // Case variables on top of the project's: built-in names, bad names,
+        // unknown references and cycles. Problems that come from the project
+        // variables alone are reported once by `Project::validate_vars`.
+        let project_only: std::collections::BTreeSet<String> = crate::vars::check_definitions(&[&project.vars], true).into_iter().collect();
+        for m in crate::vars::check_definitions(&[&project.vars, &self.vars], false) {
+            if !project_only.contains(&m) {
+                push(None, m);
+            }
         }
         for t in &self.tags {
             if !valid_tag(t) {

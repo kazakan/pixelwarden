@@ -12,6 +12,7 @@
     <nav class="tabs" id="tabs">
       <button data-tab="cases" class="active">Cases</button>
       <button data-tab="suites">Suites</button>
+      <button data-tab="vars">Variables</button>
       <button data-tab="runs">Runs</button>
     </nav>
     <div class="project" id="projectLabel" title="">No project</div>
@@ -88,6 +89,22 @@
         <ul id="suiteList" class="tree"></ul>
       </aside>
       <div class="center pad" id="suiteEditor"><div class="empty">Select or create a suite</div></div>
+    </section>
+
+    <!-- Project variables -->
+    <section id="view-vars" class="view hidden">
+      <div class="center pad">
+        <div class="vars-head">
+          <h2>Project variables</h2>
+          <button id="btnNewVar" class="primary">+ Add variable</button>
+        </div>
+        <p class="muted">Use them as <code>${name}</code> in every case and in the targets of <code>vrt.yaml</code> (path, args, cwd, env, window_title). A case's own <code>vars:</code> override them. Changes here are saved in <code>vars.yaml</code>; variables written in <code>vrt.yaml</code> are edited there.</p>
+        <div id="varProblems"></div>
+        <table class="grid vars" id="varTable">
+          <thead><tr><th>Name</th><th>Value</th><th>File</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
     </section>
 
     <!-- Runs and diff review -->
