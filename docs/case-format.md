@@ -45,7 +45,36 @@ suites:
     tags: [nightly]           # included if any tag matches
     cases: [login]            # or by id
     threshold: { max_diff_ratio: 0.002 }
+
+vars:                         # project variables, used as ${name} in every case and in targets
+  host: 127.0.0.1
+  port: 47001                 # numbers and booleans are kept as text
+  server: "${host}:${port}"   # values may refer to other variables
 ```
+
+## Project variables
+
+Project variables are written under `vars:` in `vrt.yaml` or in `vars.yaml` at the project root. `vars.yaml` is a flat `name: value` map; `vrt var set|rm` and the **Variables** tab of the desktop app write only that file, so `vrt.yaml` and its comments are never rewritten. A name may not be in both files.
+
+```yaml
+# vars.yaml
+game_dir: C:/games/mygame
+user: qa
+```
+
+| Scope | Where | Applies to | Overrides |
+|---|---|---|---|
+| project | `vrt.yaml` `vars:`, `vars.yaml` | every case: step strings, `script.env`, `VRT_<NAME>` for scripts, and target `path`, `args`, `cwd`, `env`, `window_title` | — |
+| case | `vars:` in the case file | that case only | project |
+| run | `vrt run --var NAME=VALUE` (repeatable) | every case of that run | project and case |
+| script output | JSON on a script's last stdout line | later steps of that case | everything above |
+
+- The layers are merged first and references are resolved afterwards, so a case that sets `port` also changes a project `server: "${host}:${port}"`.
+- Built-in variables (`run_id`, `case_id`, `artifact_dir`, `project_dir`, `pid`, `window`) cannot be defined or set; `vrt validate` reports it. Variable values may use `run_id`, `case_id`, `artifact_dir` and `project_dir`; `pid` and `window` exist only after `launch`, so use them in steps.
+- Names use letters, digits, `_`, `-` and `.`, and start with a letter or `_`.
+- An unknown `${name}` is an error, and so is a cycle (`a: ${b}`, `b: ${a}`). A project variable may refer to a name that only the cases define; each case that does not define it fails validation.
+- `$${` writes a literal `${`.
+- There is no suite scope: the same case can be in several suites, or run by id without one.
 
 ## Suites in suites/
 
@@ -81,7 +110,7 @@ meta:                         # (optional) free key/value metadata
   requirement: REQ-12
   ticket: BUG-301
 target: game
-vars: { user: qa }            # used as ${user}
+vars: { user: qa }            # used as ${user}; overrides a project variable of the same name
 steps:
   - launch: {}
   - wait_stable: { masks: [{x: 1200, y: 0, w: 80, h: 20}] }

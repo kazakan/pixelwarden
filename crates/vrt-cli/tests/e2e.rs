@@ -176,6 +176,77 @@ steps:
 }
 
 #[test]
+fn project_variables() {
+    let d = setup();
+    let socks: Vec<std::net::UdpSocket> = (0..3)
+        .map(|_| {
+            let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            s.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+            s
+        })
+        .collect();
+    let port = |i: usize| socks[i].local_addr().unwrap().port().to_string();
+    let recv = |i: usize| {
+        let mut buf = [0u8; 64];
+        let n = socks[i].recv(&mut buf).unwrap();
+        String::from_utf8_lossy(&buf[..n]).to_string()
+    };
+    std::fs::write(d.path().join("vrt.yaml"), format!("{PROJECT}vars:\n  host: 127.0.0.1\n  port: {}\n  to: \"${{host}}:${{port}}\"\n", port(0))).unwrap();
+    let (code, out) = vrt(d.path(), &["var", "set", "who", "project"], &[]);
+    assert_eq!(code, 0, "{out}");
+    let (code, out) = vrt(d.path(), &["var", "list"], &[]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("who") && out.contains("vars.yaml") && out.contains("vrt.yaml"), "{out}");
+
+    let probe = |id: &str, vars: &str| format!("id: {id}\ntarget: mock\nvars: {vars}\nsteps:\n  - launch: {{}}\n  - packet: {{ proto: udp, to: \"${{to}}\", text: \"{id} ${{who}}\" }}\n  - close: {{}}\n");
+    std::fs::write(d.path().join("cases/uses-project.yaml"), probe("uses-project", "{}")).unwrap();
+    std::fs::write(d.path().join("cases/overrides.yaml"), probe("overrides", &format!("{{ port: \"{}\", who: case }}", port(1)))).unwrap();
+    let (code, out) = vrt(d.path(), &["validate"], &[]);
+    assert_eq!(code, 0, "{out}");
+
+    // Project values, and a case that overrides `port` (so `to` follows) and `who`.
+    let (code, out) = vrt(d.path(), &["run", "uses-project", "overrides"], &[]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(recv(0), "uses-project project");
+    assert_eq!(recv(1), "overrides case");
+
+    // --var wins over project and case values and is recorded in result.json.
+    let (code, out) = vrt(d.path(), &["run", "uses-project", "overrides", "--var", &format!("port={}", port(2)), "--var", "who=run"], &[]);
+    assert_eq!(code, 0, "{out}");
+    let mut got = vec![recv(2), recv(2)];
+    got.sort();
+    assert_eq!(got, vec!["overrides run", "uses-project run"]);
+    let (_, out) = vrt(d.path(), &["list", "--runs"], &[]);
+    let last = out.lines().filter(|l| !l.trim().is_empty()).last().unwrap().split_whitespace().next().unwrap().to_string();
+    let result = std::fs::read_to_string(d.path().join(".vrt/runs").join(&last).join("result.json")).unwrap();
+    assert!(result.contains("\"who\": \"run\""), "{result}");
+
+    // Built-in names cannot be set or defined.
+    let (code, out) = vrt(d.path(), &["run", "uses-project", "--var", "run_id=x"], &[]);
+    assert_eq!(code, 2, "{out}");
+    let (code, _) = vrt(d.path(), &["var", "set", "case_id", "x"], &[]);
+    assert_ne!(code, 0);
+    std::fs::write(d.path().join("cases/bad.yaml"), probe("bad", "{ run_id: x }")).unwrap();
+    let (code, out) = vrt(d.path(), &["validate"], &[]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("built in"), "{out}");
+    std::fs::remove_file(d.path().join("cases/bad.yaml")).unwrap();
+
+    // A cycle in the project variables is reported by validate and stops a run.
+    let (code, out) = vrt(d.path(), &["var", "set", "a", "${b}"], &[]);
+    assert_eq!(code, 0, "{out}");
+    let (code, out) = vrt(d.path(), &["var", "set", "b", "${a}"], &[]);
+    assert_eq!(code, 2, "{out}");
+    let (code, out) = vrt(d.path(), &["validate"], &[]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("cycle"), "{out}");
+    let (code, out) = vrt(d.path(), &["run", "uses-project"], &[]);
+    assert_eq!(code, 2, "{out}");
+    let (code, out) = vrt(d.path(), &["var", "rm", "b"], &[]);
+    assert_eq!(code, 0, "{out}");
+}
+
+#[test]
 fn compare_and_init_commands() {
     let d = tempfile::tempdir().unwrap();
     let (code, out) = vrt(d.path(), &["init", d.path().to_str().unwrap(), "--name", "demo"], &[]);

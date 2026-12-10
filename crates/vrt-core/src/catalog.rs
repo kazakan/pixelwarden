@@ -570,6 +570,66 @@ pub fn list_suites(store: &LocalStore) -> Result<Vec<SuiteInfo>> {
         .collect())
 }
 
+/// One project variable as shown by `vrt var list` and the app.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct VarInfo {
+    pub name: String,
+    pub value: String,
+    /// File it is defined in: `vrt.yaml` or `vars.yaml`.
+    pub source: String,
+    /// Only variables in `vars.yaml` are changed by tools.
+    pub editable: bool,
+}
+
+/// Project variables with where they are defined, sorted by name, plus the
+/// problems `vrt validate` would report for them.
+pub fn list_vars(store: &LocalStore) -> Result<(Vec<VarInfo>, Vec<String>)> {
+    let mut out: Vec<VarInfo> = store
+        .project_file_vars()?
+        .into_iter()
+        .map(|(name, value)| VarInfo { name, value, source: PROJECT_FILE.into(), editable: false })
+        .collect();
+    out.extend(store.vars_file()?.into_iter().map(|(name, value)| VarInfo { name, value, source: crate::store::VARS_FILE.into(), editable: true }));
+    out.sort_by(|a, b| a.name.cmp(&b.name).then(a.source.cmp(&b.source)));
+    let problems = match store.project() {
+        Ok(p) => p.validate_vars(),
+        Err(e) => vec![format!("{e:#}")],
+    };
+    Ok((out, problems))
+}
+
+/// Set a variable in `vars.yaml`. Variables defined in vrt.yaml are refused.
+/// Returns the problems the project variables have afterwards (the value is
+/// saved even then, like a case with issues).
+pub fn set_var(store: &LocalStore, name: &str, value: &str) -> Result<Vec<String>> {
+    if crate::vars::is_builtin(name) {
+        bail!("variable `{name}` is built in and cannot be set");
+    }
+    if !crate::vars::valid_var_name(name) {
+        bail!("variable name {name:?} may only contain A-Z a-z 0-9 _ - . and must start with a letter or _");
+    }
+    if store.project_file_vars()?.contains_key(name) {
+        bail!("variable `{name}` is defined in {PROJECT_FILE}; edit it there");
+    }
+    let mut vars = store.vars_file()?;
+    vars.insert(name.to_string(), value.to_string());
+    store.write_vars_file(&vars)?;
+    Ok(store.project()?.validate_vars())
+}
+
+/// Remove a variable from `vars.yaml`. Returns false if it was not there.
+pub fn remove_var(store: &LocalStore, name: &str) -> Result<bool> {
+    let mut vars = store.vars_file()?;
+    if vars.remove(name).is_none() {
+        if store.project_file_vars()?.contains_key(name) {
+            bail!("variable `{name}` is defined in {PROJECT_FILE}; edit it there");
+        }
+        return Ok(false);
+    }
+    store.write_vars_file(&vars)?;
+    Ok(true)
+}
+
 fn check_suite_name(name: &str) -> Result<()> {
     if !crate::model::valid_name(name) {
         bail!("suite name {name:?} may only contain A-Z a-z 0-9 - _ .");
@@ -882,6 +942,66 @@ mod tests {
         assert!(d.path().join("baselines/a1").is_dir());
         let err = save_case_text(&s, Some("a1"), "", &text.replace("id: a", "id: b")).unwrap_err();
         assert!(err.to_string().contains("already exists"));
+    }
+
+    #[test]
+    fn project_vars() {
+        let (d, s) = project();
+        let yaml = std::fs::read_to_string(d.path().join("vrt.yaml")).unwrap();
+        std::fs::write(d.path().join("vrt.yaml"), format!("{yaml}vars:\n  host: 127.0.0.1\n  port: 47001\n")).unwrap();
+        assert!(!d.path().join("vars.yaml").exists());
+
+        // vrt.yaml variables are read-only for tools; numbers become strings.
+        let (list, problems) = list_vars(&s).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[1], VarInfo { name: "port".into(), value: "47001".into(), source: "vrt.yaml".into(), editable: false });
+        assert!(set_var(&s, "port", "1").unwrap_err().to_string().contains("vrt.yaml"));
+        assert!(remove_var(&s, "port").is_err());
+        assert!(set_var(&s, "case_id", "x").is_err());
+        assert!(set_var(&s, "bad name", "x").is_err());
+
+        // vars.yaml: written by tools, merged into the project, comments in vrt.yaml kept.
+        assert!(set_var(&s, "server", "${host}:${port}").unwrap().is_empty());
+        let p = s.project().unwrap();
+        assert_eq!(p.vars["server"], "${host}:${port}");
+        assert_eq!(p.vars.len(), 3);
+        assert!(std::fs::read_to_string(d.path().join("vrt.yaml")).unwrap().starts_with("# keep me"));
+        let (list, _) = list_vars(&s).unwrap();
+        assert!(list.iter().any(|v| v.name == "server" && v.editable && v.source == "vars.yaml"));
+
+        // Problems are reported, the value is still saved.
+        let problems = set_var(&s, "loop", "${loop}").unwrap();
+        assert!(problems.iter().any(|p| p.contains("cycle")), "{problems:?}");
+        assert!(remove_var(&s, "loop").unwrap());
+        assert!(!remove_var(&s, "loop").unwrap());
+
+        // A name in both files is an error when loading the project.
+        std::fs::write(d.path().join("vars.yaml"), "host: 10.0.0.1\n").unwrap();
+        assert!(s.project().unwrap_err().to_string().contains("both"));
+
+        // Removing the last variable removes the file; an empty or comment-only file is fine.
+        std::fs::write(d.path().join("vars.yaml"), "a: 1\n").unwrap();
+        remove_var(&s, "a").unwrap();
+        assert!(!d.path().join("vars.yaml").exists());
+        std::fs::write(d.path().join("vars.yaml"), "# nothing yet\n").unwrap();
+        assert_eq!(s.project().unwrap().vars.len(), 2);
+    }
+
+    #[test]
+    fn case_validation_checks_variables() {
+        let (d, s) = project();
+        let yaml = std::fs::read_to_string(d.path().join("vrt.yaml")).unwrap();
+        std::fs::write(d.path().join("vrt.yaml"), format!("{yaml}vars:\n  server: \"${{host}}:1\"\n")).unwrap();
+        let p = s.project().unwrap();
+        // The project may refer to `host` that each case defines.
+        assert!(p.validate_vars().is_empty());
+        let mk = |vars: &str| -> Case { serde_yaml::from_str(&format!("id: c\ntarget: app\nvars: {vars}\nsteps: [{{launch: {{}}}}]\n")).unwrap() };
+        assert!(mk("{host: h}").validate(&p).is_empty());
+        let issues = mk("{}").validate(&p);
+        assert!(issues.iter().any(|i| i.message.contains("${host}")), "{issues:?}");
+        let issues = mk("{host: h, run_id: x}").validate(&p);
+        assert!(issues.iter().any(|i| i.message.contains("built in")), "{issues:?}");
     }
 
     #[test]

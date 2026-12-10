@@ -59,6 +59,9 @@ pub struct Selection {
     /// Run cases having any of these tags.
     pub tags: Vec<String>,
     pub suite: Option<String>,
+    /// Variables set for this run only (`vrt run --var`); they override
+    /// project and case variables.
+    pub vars: BTreeMap<String, String>,
 }
 
 /// Pick the cases to run. Returns the cases plus the suite threshold override.
@@ -101,6 +104,15 @@ pub struct Runner<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> {
 impl<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> Runner<'a, A, R> {
     pub fn run(&mut self, sel: &Selection) -> Result<RunResult> {
         let project = self.assets.project()?;
+        let var_problems = project.validate_vars();
+        if !var_problems.is_empty() {
+            bail!("project variables: {}", var_problems.join("; "));
+        }
+        for k in sel.vars.keys() {
+            if crate::vars::is_builtin(k) || !crate::vars::valid_var_name(k) {
+                bail!("cannot set variable `{k}` for a run");
+            }
+        }
         let mut parsed = Vec::new();
         for e in self.assets.cases()? {
             match e.case {
@@ -131,7 +143,7 @@ impl<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> Runner<'a, A, R> {
             cases: vec![],
             summary: Default::default(),
             aborted: None,
-            selection: Some(crate::result::RunSelection { cases: sel.cases.clone(), tags: sel.tags.clone(), suite: sel.suite.clone() }),
+            selection: Some(crate::result::RunSelection { cases: sel.cases.clone(), tags: sel.tags.clone(), suite: sel.suite.clone(), vars: sel.vars.clone() }),
         };
         for case in &cases {
             if crate::cancel::is_cancelled() {
@@ -143,7 +155,7 @@ impl<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> Runner<'a, A, R> {
             (self.on_event)(&RunEvent::CaseStarted { case_id: case.id.clone(), title: case.title.clone() });
             let base_th = project.defaults.threshold.overlay(&suite_th);
             let mut ctx = CaseCtx::new(&run_id, case, self.results.run_dir(&run_id));
-            let result = self.run_case(&project, case, &base_th, &mut ctx);
+            let result = self.run_case(&project, case, &base_th, &sel.vars, &mut ctx);
             let (verdict, error) = match &result {
                 Ok(()) => (ctx.checkpoints.iter().map(|c| c.verdict).max().unwrap_or(Verdict::Pass), None),
                 Err(e) => (Verdict::Error, Some(format!("{e:#}"))),
@@ -179,11 +191,14 @@ impl<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> Runner<'a, A, R> {
         Ok(run)
     }
 
-    fn run_case(&mut self, project: &Project, case: &Case, base_th: &Threshold, ctx: &mut CaseCtx) -> Result<()> {
+    fn run_case(&mut self, project: &Project, case: &Case, base_th: &Threshold, run_vars: &BTreeMap<String, String>, ctx: &mut CaseCtx) -> Result<()> {
         let issues = case.validate(project);
         if !issues.is_empty() {
             bail!("invalid case: {}", issues.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("; "));
         }
+        // Project < case < run; built-ins (already in ctx.vars) win.
+        ctx.vars.insert("project_dir".into(), self.assets.root().display().to_string());
+        ctx.vars = crate::vars::resolve(&[&project.vars, &case.vars, run_vars], &ctx.vars).map_err(|e| anyhow!(e))?;
         let target = &project.targets.get(&case.target).unwrap().for_os(std::env::consts::OS);
         let tmp = ctx.run_dir.join(".tmp");
         let mut adapter = self.factory.open(&target.adapter, &tmp)?;
@@ -221,7 +236,6 @@ impl<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> Runner<'a, A, R> {
         (self.on_event)(&RunEvent::EnvDetected { case_id: case.id.clone(), env_key: key.clone(), env });
 
         let root = self.assets.root().to_path_buf();
-        ctx.vars.insert("project_dir".into(), root.display().to_string());
 
         for (i, step) in case.steps.iter().enumerate() {
             if crate::cancel::is_cancelled() {
@@ -259,7 +273,7 @@ impl<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> Runner<'a, A, R> {
         let x = |s: &str, ctx: &CaseCtx| expand(s, &ctx.vars).map_err(|e| anyhow!(e));
         match step {
             Step::Launch {} => {
-                let spec = launch_spec(target, root);
+                let spec = launch_spec(target, root, &ctx.vars)?;
                 let info = adapter.launch(&spec)?;
                 if let Some(pid) = info.pid {
                     ctx.vars.insert("pid".into(), pid.to_string());
@@ -478,8 +492,9 @@ struct CaseCtx {
 }
 
 impl CaseCtx {
+    /// Starts with the built-in variables only; `run_case` adds the user's.
     fn new(run_id: &str, case: &Case, run_dir: PathBuf) -> Self {
-        let mut vars = case.vars.clone();
+        let mut vars = BTreeMap::new();
         vars.insert("run_id".into(), run_id.into());
         vars.insert("case_id".into(), case.id.clone());
         let artifacts = run_dir.join(&case.id);
@@ -509,18 +524,23 @@ fn resolve(root: &Path, p: &str) -> String {
     }
 }
 
-pub fn launch_spec(t: &Target, root: &Path) -> LaunchSpec {
+/// What the adapter gets for `launch`. `${name}` in `path`, `args`, `cwd`,
+/// `env` values and `window_title` is replaced with the case's variables.
+pub fn launch_spec(t: &Target, root: &Path, vars: &BTreeMap<String, String>) -> Result<LaunchSpec> {
     let is_url = |s: &str| s.contains("://");
-    LaunchSpec {
-        path: t.path.as_ref().map(|p| if is_url(p) { p.clone() } else { resolve(root, p) }),
-        args: t.args.clone(),
-        cwd: t.cwd.as_ref().map(|c| resolve(root, c)),
-        env: t.env.clone(),
-        window_title: t.window_title.clone(),
+    let x = |field: &str, s: &str| expand(s, vars).map_err(|e| anyhow!("target {field}: {e}"));
+    let path = t.path.as_deref().map(|p| x("path", p)).transpose()?;
+    let cwd = t.cwd.as_deref().map(|c| x("cwd", c)).transpose()?;
+    Ok(LaunchSpec {
+        path: path.map(|p| if is_url(&p) { p } else { resolve(root, &p) }),
+        args: t.args.iter().map(|a| x("args", a)).collect::<Result<_>>()?,
+        cwd: cwd.map(|c| resolve(root, &c)),
+        env: t.env.iter().map(|(k, v)| Ok((k.clone(), x(&format!("env.{k}"), v)?))).collect::<Result<_>>()?,
+        window_title: t.window_title.as_deref().map(|w| x("window_title", w)).transpose()?,
         window: t.window,
         startup_timeout_ms: t.startup_timeout_ms,
         options: t.options.clone(),
-    }
+    })
 }
 
 fn run_script(project: &Project, root: &Path, ctx: &mut CaseCtx, sc: &ScriptStep) -> Result<String> {
@@ -652,6 +672,24 @@ pub fn hostname() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launch_spec_expands_target_fields() {
+        let t: Target = serde_yaml::from_str(
+            "adapter: mock\npath: \"${dir}/game.exe\"\nargs: [--port, \"${port}\", \"$${raw}\"]\ncwd: \"${dir}\"\nenv: {SERVER: \"127.0.0.1:${port}\"}\nwindow_title: \"Game ${port}\"\n",
+        )
+        .unwrap();
+        let vars: BTreeMap<String, String> = [("dir", "bin"), ("port", "9")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let spec = launch_spec(&t, Path::new("/p"), &vars).unwrap();
+        let under_root = |p: &str| Path::new("/p").join(p).display().to_string();
+        assert_eq!(spec.path, Some(under_root("bin/game.exe")));
+        assert_eq!(spec.args, vec!["--port", "9", "${raw}"]);
+        assert_eq!(spec.cwd, Some(under_root("bin")));
+        assert_eq!(spec.env["SERVER"], "127.0.0.1:9");
+        assert_eq!(spec.window_title.as_deref(), Some("Game 9"));
+        let e = launch_spec(&t, Path::new("/p"), &BTreeMap::new()).unwrap_err().to_string();
+        assert!(e.contains("target path") && e.contains("${dir}"), "{e}");
+    }
 
     #[test]
     fn draft_and_disabled_cases_run_only_when_named() {
