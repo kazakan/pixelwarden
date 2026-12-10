@@ -44,6 +44,8 @@ struct State {
     pressed: [bool; 3],
     /// Wheel deltas not yet a whole notch (touchpads send small steps): x, y.
     wheel: [i32; 2],
+    /// High surrogate of a character that arrives as two VK_PACKET events.
+    surrogate: Option<u16>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -65,7 +67,7 @@ impl Recorder {
         let pid = pid_of(hwnd);
         KEEP_INJECTED.store(std::env::var("VRT_RECORD_INJECTED").is_ok_and(|v| v == "1"), Ordering::Relaxed);
         *STATE.lock().unwrap() =
-            Some(State { hwnd: hwnd.0 as isize, pid, t0: Instant::now(), events: vec![], mods: [false; 4], pressed: [false; 3], wheel: [0; 2] });
+            Some(State { hwnd: hwnd.0 as isize, pid, t0: Instant::now(), events: vec![], mods: [false; 4], pressed: [false; 3], wheel: [0; 2], surrogate: None });
         let (tx, rx) = mpsc::channel::<Result<u32, String>>();
         let thread = std::thread::spawn(move || unsafe {
             let module = GetModuleHandleW(None).ok().map(|m| m.into());
@@ -208,6 +210,8 @@ unsafe extern "system" fn keyboard_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LR
     CallNextHookEx(None, code, wp, lp)
 }
 
+const VK_PACKET: u16 = 0xE7;
+
 fn on_key(s: &mut State, msg: u32, info: &KBDLLHOOKSTRUCT) {
     let down = match msg {
         WM_KEYDOWN | WM_SYSKEYDOWN => true,
@@ -227,6 +231,22 @@ fn on_key(s: &mut State, msg: u32, info: &KBDLLHOOKSTRUCT) {
         return;
     }
     if !down || pid_of(unsafe { GetForegroundWindow() }) != s.pid {
+        return;
+    }
+    // VK_PACKET: a character sent with KEYEVENTF_UNICODE (SendInput text,
+    // some IMEs and on-screen keyboards). The UTF-16 unit is in scanCode;
+    // ToUnicode knows nothing about it.
+    if vk == VK_PACKET {
+        let unit = info.scanCode as u16;
+        let text = if (0xD800..0xDC00).contains(&unit) {
+            s.surrogate = Some(unit);
+            return;
+        } else if let Some(high) = s.surrogate.take() {
+            String::from_utf16_lossy(&[high, unit])
+        } else {
+            String::from_utf16_lossy(&[unit])
+        };
+        s.events.push(RecordedEvent::Key { t: s.t0.elapsed().as_millis() as u64, key: text.clone(), mods: vec![], text: Some(text) });
         return;
     }
     let [ctrl, alt, shift, win] = s.mods;
