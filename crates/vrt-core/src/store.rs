@@ -9,6 +9,8 @@
 //! ```text
 //! <project>/
 //!   vrt.yaml
+//!   vars.yaml                (project variables written by `vrt var` and the app)
+//!   suites/*.yaml
 //!   cases/**/*.yaml
 //!   scripts/
 //!   baselines/<case>/<env>/<checkpoint>.png (+ .json metadata)
@@ -73,6 +75,14 @@ pub struct LocalStore {
 
 pub const PROJECT_FILE: &str = "vrt.yaml";
 
+/// Project variables managed by `vrt var` and the desktop app: a flat
+/// `name: value` map. Variables can also be written under `vars:` in
+/// `vrt.yaml`; a name may not be in both.
+pub const VARS_FILE: &str = "vars.yaml";
+
+/// Header written at the top of `vars.yaml`.
+const VARS_HEADER: &str = "# Project variables, usable as ${name} in every case and in targets.\n# Written by `vrt var` and the pixelwarden app; comments below this header are not kept.\n";
+
 impl LocalStore {
     pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
         let root = root.into();
@@ -115,6 +125,43 @@ impl LocalStore {
     /// Folder of all baselines of one case.
     pub fn case_baselines_dir(&self, case_id: &str) -> PathBuf {
         self.root.join("baselines").join(case_id)
+    }
+
+    /// The variables in `vars.yaml` (empty when the file does not exist).
+    pub fn vars_file(&self) -> Result<std::collections::BTreeMap<String, String>> {
+        #[derive(Deserialize)]
+        struct VarsFile(#[serde(deserialize_with = "crate::vars::scalar_map::deserialize")] std::collections::BTreeMap<String, String>);
+        let p = self.root.join(VARS_FILE);
+        if !p.is_file() {
+            return Ok(Default::default());
+        }
+        let s = std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
+        if s.lines().all(|l| l.trim().is_empty() || l.trim_start().starts_with('#')) {
+            return Ok(Default::default());
+        }
+        let v: VarsFile = serde_yaml::from_str(&s).map_err(|e| anyhow::anyhow!("parsing {}: {}", p.display(), yaml_error(&e)))?;
+        Ok(v.0)
+    }
+
+    /// Replace `vars.yaml` with `vars` (removes the file when empty).
+    pub fn write_vars_file(&self, vars: &std::collections::BTreeMap<String, String>) -> Result<()> {
+        let p = self.root.join(VARS_FILE);
+        if vars.is_empty() {
+            if p.is_file() {
+                std::fs::remove_file(&p).with_context(|| format!("removing {}", p.display()))?;
+            }
+            return Ok(());
+        }
+        let body = serde_yaml::to_string(vars)?;
+        std::fs::write(&p, format!("{VARS_HEADER}{body}")).with_context(|| format!("writing {}", p.display()))
+    }
+
+    /// The variables written in `vrt.yaml` itself (without `vars.yaml`).
+    pub fn project_file_vars(&self) -> Result<std::collections::BTreeMap<String, String>> {
+        let p = self.root.join(PROJECT_FILE);
+        let s = std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
+        let project: Project = serde_yaml::from_str(&s).with_context(|| format!("parsing {}", p.display()))?;
+        Ok(project.vars)
     }
 
     /// `(name, path)` of every `suites/*.yaml`, sorted by name.
@@ -202,6 +249,12 @@ impl AssetStore for LocalStore {
                 bail!("suite `{name}` is defined both in {PROJECT_FILE} and in {}", path.display());
             }
             project.suites.insert(name, suite);
+        }
+        for (name, value) in self.vars_file()? {
+            if project.vars.contains_key(&name) {
+                bail!("variable `{name}` is defined both in {PROJECT_FILE} and in {VARS_FILE}");
+            }
+            project.vars.insert(name, value);
         }
         Ok(project)
     }

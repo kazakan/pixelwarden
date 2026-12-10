@@ -222,3 +222,11 @@ table.grid { width: 100%; border-collapse: collapse; }
 .modal-box .form { margin-bottom: 14px; }
 .modal-box .msg { margin-bottom: 14px; white-space: pre-wrap; }
 .modal-box .btns { display: flex; justify-content: flex-end; gap: 6px; }
+
+/* Project variables */
+.vars-head { display: flex; align-items: center; gap: 12px; }
+.vars-head h2 { margin: 0; font-size: 16px; }
+.grid.vars { margin-top: 10px; max-width: 900px; }
+.grid.vars td.v { font-family: Consolas, monospace; word-break: break-all; }
+.grid.vars input { width: 100%; box-sizing: border-box; font-family: Consolas, monospace; }
+.grid.vars td.act { white-space: nowrap; width: 1%; }

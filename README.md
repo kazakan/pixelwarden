@@ -77,7 +77,7 @@ On Windows the app needs the WebView2 runtime, which Windows 10/11 already have.
 
 ## Test-case management
 
-Cases are YAML files under `cases/`; the folders under `cases/` are **groups** (`cases/login/ok.yaml` is in group `login`). Besides `title` and `tags`, a case can carry `description`, `priority` (p0-p3), `status` (`active`, `draft`, `disabled`), `owner` and free `meta` fields. Draft and disabled cases are left out of `vrt run` with no case ids, `--tag` and `--suite`, but still run when named by id. Suites can live in `vrt.yaml` or in `suites/<name>.yaml` (where `vrt suite` and the app write them). Every run records what was selected, so the history shows which suite or tags it ran. See [docs/case-format.md](docs/case-format.md).
+Cases are YAML files under `cases/`; the folders under `cases/` are **groups** (`cases/login/ok.yaml` is in group `login`). Besides `title` and `tags`, a case can carry `description`, `priority` (p0-p3), `status` (`active`, `draft`, `disabled`), `owner` and free `meta` fields. Draft and disabled cases are left out of `vrt run` with no case ids, `--tag` and `--suite`, but still run when named by id. Suites can live in `vrt.yaml` or in `suites/<name>.yaml` (where `vrt suite` and the app write them). Every run records what was selected, so the history shows which suite or tags it ran. Project variables (`vars:` in `vrt.yaml`, or `vars.yaml`) are shared by all cases and targets as `${name}`; a case's own `vars` override them, and `vrt run --var` overrides both for one run. See [docs/case-format.md](docs/case-format.md).
 
 ```powershell
 vrt list --group login --status active --last fail      # filters: --tag --group --priority --status --last --search, --json
@@ -88,6 +88,8 @@ vrt case mv login-ok --to auth/login
 vrt case rename login-ok login-success                   # moves baselines, updates suites/*.yaml
 vrt case history login-success
 vrt suite new smoke --tag smoke --case login-success --description "quick checks"
+vrt var set server 127.0.0.1:47001                       # project variable in vars.yaml, used as ${server}
+vrt run --suite nightly --var server=10.0.0.5:47001      # override it for one run
 vrt runs prune --keep 50
 ```
 
@@ -96,13 +98,14 @@ vrt runs prune --keep 50
 | Command | What it does |
 |---|---|
 | `vrt init [dir]` | create a project skeleton (`vrt.yaml`, `cases/`, `scripts/`, `.gitignore`, Git LFS attributes) |
-| `vrt validate` | check all case YAML files without running anything |
+| `vrt validate` | check all case YAML files and the project variables without running anything |
 | `vrt list [--tag t] [--group g] [--status s] [--priority p] [--last v] [-s text] [--json]` | list cases with filters (`--runs`: past runs) |
 | `vrt case show\|new\|set\|tag\|mv\|rename\|cp\|rm\|history\|path\|groups\|tags` | manage cases (see above) |
 | `vrt suite list\|show\|new\|add\|remove\|describe\|rm` | manage suites in `suites/` |
+| `vrt var list\|set\|rm` | project variables in `vars.yaml` (`list` also shows those in `vrt.yaml`) |
 | `vrt runs [list\|rm\|prune --keep N]` | run history |
 | `vrt gui` | open the desktop app on this project |
-| `vrt run [case...] [--tag t] [--suite s] [--fail-fast] [--new-ok] [--json]` | run and compare; writes `report.html` and `junit.xml` |
+| `vrt run [case...] [--tag t] [--suite s] [--var NAME=VALUE] [--fail-fast] [--new-ok] [--json]` | run and compare; writes `report.html` and `junit.xml` |
 | `vrt approve [--run id] [--case c] [--checkpoint n] [--failed]` | accept captured images as baselines |
 | `vrt report [--run id]` | regenerate a report |
 | `vrt doctor` | check the environment |

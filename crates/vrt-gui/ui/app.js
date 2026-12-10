@@ -163,6 +163,7 @@ function showTab(tab) {
   if (tab === "cases") loadCases();
   if (tab === "suites") loadSuites();
   if (tab === "runs") loadRuns();
+  if (tab === "vars") loadVars();
 }
 
 // ------------------------------------------------------------------ cases
@@ -573,6 +574,58 @@ function renderSuiteEditor(s) {
   };
 }
 
+// ------------------------------------------------------------------ project variables
+
+const NEW_VAR = "\u0000new";
+
+async function loadVars() {
+  const r = await call("list_vars", {}).catch(() => null);
+  if (!r) return;
+  S.vars = r;
+  renderVars();
+}
+
+function varEditRow(v) {
+  return `<tr class="sel"><td><input id="vName" value="${esc(v.name)}" placeholder="name"></td><td><input id="vVal" value="${esc(v.value)}" placeholder="value, may use \${other}"></td><td>vars.yaml</td>
+    <td class="act"><button class="tiny primary" id="vSave">Save</button> <button class="tiny" id="vCancel">Cancel</button></td></tr>`;
+}
+
+function renderVars() {
+  const { vars, problems } = S.vars;
+  $("#varProblems").innerHTML = problems.length ? `<ul class="issues">${problems.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` : "";
+  const rows = vars.map((v) => {
+    if (S.varEdit === v.name && v.editable) return varEditRow(v);
+    return `<tr data-n="${esc(v.name)}" class="${v.editable ? "" : "inactive"}">
+      <td class="id">${esc(v.name)}</td><td class="v">${esc(v.value)}</td><td>${esc(v.source)}</td>
+      <td class="act">${v.editable ? `<button class="tiny" data-a="edit">Edit</button> <button class="tiny danger" data-a="del">Delete</button>` : `<span class="muted" title="Edit vrt.yaml to change it">read-only</span>`}</td></tr>`;
+  });
+  if (S.varEdit === NEW_VAR) rows.push(varEditRow({ name: "", value: "" }));
+  $("#varTable tbody").innerHTML = rows.join("") || `<tr><td colspan="4" class="muted">No project variables yet</td></tr>`;
+  $$("#varTable tr[data-n] button").forEach((b) => (b.onclick = async () => {
+    const name = b.closest("tr").dataset.n;
+    if (b.dataset.a === "edit") { S.varEdit = name; renderVars(); $("#vVal").focus(); }
+    if (b.dataset.a === "del") {
+      if (!(await confirmAsk(`Delete variable ${name}?`, "Cases that use it fail with an unknown variable unless they define it themselves."))) return;
+      await call("delete_var", { name }, "Variable deleted").catch(() => {});
+      loadVars();
+    }
+  }));
+  const save = $("#vSave");
+  if (!save) return;
+  const old = S.varEdit === NEW_VAR ? null : S.varEdit;
+  save.onclick = async () => {
+    const name = $("#vName").value.trim();
+    const value = $("#vVal").value;
+    const problems = await call("set_var", { oldName: old, name, value }).catch(() => null);
+    if (problems === null) return;
+    toast(problems.length ? "Saved, but: " + problems.join("; ") : `Saved ${name}`, problems.length > 0);
+    S.varEdit = null;
+    loadVars();
+  };
+  $("#vCancel").onclick = () => { S.varEdit = null; renderVars(); };
+  [$("#vName"), $("#vVal")].forEach((i) => (i.onkeydown = (e) => { if (e.key === "Enter") save.click(); if (e.key === "Escape") $("#vCancel").click(); }));
+}
+
 // ------------------------------------------------------------------ runs and diff review
 
 async function loadRuns() {
@@ -849,6 +902,7 @@ function wire() {
   $("#btnNewGroup").onclick = newGroupDialog;
   $("#btnNewSuite").onclick = () => { S.suite = "\u0000new"; renderSuiteList(); renderSuiteEditor(null); };
   $("#btnRunAll").onclick = () => startRun({});
+  $("#btnNewVar").onclick = () => { S.varEdit = NEW_VAR; renderVars(); $("#vName").focus(); };
   $("#btnCancel").onclick = () => { invoke("cancel_run"); $("#runTitle").textContent = "Cancelling…"; };
   $("#btnLog").onclick = () => $("#runLog").classList.toggle("hidden");
   let t;

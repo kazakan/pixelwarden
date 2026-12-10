@@ -364,6 +364,58 @@ pub fn case(store: &LocalStore, cmd: CaseCmd) -> Result<i32> {
 }
 
 #[derive(Subcommand)]
+pub enum VarCmd {
+    /// List project variables and the file each one is defined in.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set a variable in vars.yaml (variables in vrt.yaml are edited there).
+    Set { name: String, value: String },
+    /// Remove a variable from vars.yaml.
+    Rm { name: String },
+}
+
+pub fn var(store: &LocalStore, cmd: VarCmd) -> Result<i32> {
+    match cmd {
+        VarCmd::List { json } => {
+            let (list, problems) = catalog::list_vars(store)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "vars": list, "problems": problems }))?);
+            } else {
+                if list.is_empty() {
+                    println!("no project variables (add one with: vrt var set NAME VALUE)");
+                }
+                let w = list.iter().map(|v| v.name.len()).max().unwrap_or(0);
+                for v in &list {
+                    println!("{:<w$}  {:<9}  {}", v.name, v.source, v.value);
+                }
+                for p in &problems {
+                    println!("✗ {p}");
+                }
+            }
+            Ok(if problems.is_empty() { 0 } else { 2 })
+        }
+        VarCmd::Set { name, value } => {
+            let problems = catalog::set_var(store, &name, &value)?;
+            println!("set {name} in {}", vrt_core::store::VARS_FILE);
+            for p in &problems {
+                println!("✗ {p}");
+            }
+            Ok(if problems.is_empty() { 0 } else { 2 })
+        }
+        VarCmd::Rm { name } => {
+            if catalog::remove_var(store, &name)? {
+                println!("removed {name} from {}", vrt_core::store::VARS_FILE);
+                Ok(0)
+            } else {
+                bail!("no variable `{name}` in {}", vrt_core::store::VARS_FILE)
+            }
+        }
+    }
+}
+
+#[derive(Subcommand)]
 pub enum SuiteCmd {
     /// List suites and the cases each one runs.
     List {

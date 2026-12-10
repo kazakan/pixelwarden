@@ -4292,7 +4292,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vrt-adapter-mock"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "image",
@@ -4302,7 +4302,7 @@ dependencies = [
 
 [[package]]
 name = "vrt-adapter-windows"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "image",
@@ -4313,7 +4313,7 @@ dependencies = [
 
 [[package]]
 name = "vrt-adapter-x11"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "image",
@@ -4323,7 +4323,7 @@ dependencies = [
 
 [[package]]
 name = "vrt-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4338,7 +4338,7 @@ dependencies = [
 
 [[package]]
 name = "vrt-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4353,7 +4353,7 @@ dependencies = [
 
 [[package]]
 name = "vrt-gui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "percent-encoding",
