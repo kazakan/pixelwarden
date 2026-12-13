@@ -347,3 +347,26 @@ fn parallel_workers_get_their_own_instance() {
     assert_eq!(code, 2, "{out}");
     assert!(out.contains("lists only 2"), "{out}");
 }
+
+#[test]
+fn relative_project_dir_gives_absolute_path_variables() {
+    let d = setup();
+    let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    sock.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+    let port = sock.local_addr().unwrap().port();
+    let case = format!("id: paths\ntarget: mock\nsteps:\n  - launch: {{}}\n  - packet: {{ proto: udp, to: \"127.0.0.1:{port}\", text: \"${{instance_dir}}\" }}\n");
+    std::fs::write(d.path().join("cases/paths.yaml"), case).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_vrt"))
+        .current_dir(d.path().parent().unwrap())
+        .arg("-C")
+        .arg(d.path().file_name().unwrap())
+        .args(["run", "paths"])
+        .env("VRT_ADAPTER_MOCK", mock_adapter())
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    let mut buf = [0u8; 512];
+    let n = sock.recv(&mut buf).unwrap();
+    let got = String::from_utf8_lossy(&buf[..n]).to_string();
+    assert!(Path::new(&got).is_absolute() && Path::new(&got).is_dir(), "{got}");
+}

@@ -38,6 +38,11 @@ Parallel runs.
 - `ProcessAdapterFactory` (library) is a struct with an `env` field; use
   `ProcessAdapterFactory::default()`.
 
+### Fixed
+- `${project_dir}`, `${artifact_dir}` (and the new `${instance_dir}`) are absolute paths even
+  when the project is given as a relative path (`vrt -C proj`); programs started in another
+  folder got paths they could not resolve.
+
 ## [0.4.0] - 2026-12-10
 
 Easier test-case authoring.
