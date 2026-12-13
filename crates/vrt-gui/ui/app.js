@@ -26,6 +26,7 @@ const S = {
   suites: [], suite: null,
   runs: [], run: null, runId: null, cp: null, view: { mode: "side", fit: true, onion: 50, swipe: 50, problemsOnly: false },
   running: false,
+  runWorkers: 1, runInstance: {},  // parallel runs: workers, and which worker runs each case
 };
 
 // ------------------------------------------------------------------ helpers
@@ -849,17 +850,22 @@ function logLine(s) {
 }
 
 function onRunEvent(ev) {
+  // Parallel runs interleave cases: prefix their lines with the worker, [n].
+  if (ev.event === "case_started") S.runInstance[ev.case_id] = ev.instance;
+  const p = S.runWorkers > 1 && ev.case_id && S.runInstance[ev.case_id] ? `[${S.runInstance[ev.case_id]}] ` : "";
   switch (ev.event) {
     case "run_started":
       S.runCount = { done: 0, total: ev.cases.length };
+      S.runWorkers = ev.workers || 1;
+      S.runInstance = {};
       $("#runTitle").textContent = `Run ${ev.run_id}`;
-      logLine(`run ${ev.run_id}: ${ev.cases.length} case(s)`);
+      logLine(`run ${ev.run_id}: ${ev.cases.length} case(s)${S.runWorkers > 1 ? `, ${S.runWorkers} at a time` : ""}`);
       break;
-    case "case_started": logLine(`\n▶ ${ev.case_id} ${ev.title}`); $("#runProgress").textContent = `${S.runCount.done + 1}/${S.runCount.total} ${ev.case_id}`; break;
-    case "env_detected": logLine(`  env ${ev.env_key}`); break;
-    case "step_finished": if (ev.kind !== "capture") logLine(`  ${ev.ok ? "·" : "✗"} ${ev.index + 1} ${ev.kind} ${ev.message} (${ev.duration_ms} ms)`); break;
-    case "checkpoint": logLine(`  ${ev.result.verdict.toUpperCase()} checkpoint ${ev.result.name}${ev.result.metrics ? ` diff ${(ev.result.metrics.diff_ratio * 100).toFixed(4)}%` : ""}`); break;
-    case "case_finished": S.runCount.done++; logLine(`  = ${ev.case_id}: ${ev.verdict.toUpperCase()}${ev.error ? " — " + ev.error : ""}`); break;
+    case "case_started": logLine(`\n${p}▶ ${ev.case_id} ${ev.title}`); $("#runProgress").textContent = `${S.runCount.done + 1}/${S.runCount.total} ${ev.case_id}`; break;
+    case "env_detected": logLine(`${p}  env ${ev.env_key}`); break;
+    case "step_finished": if (ev.kind !== "capture") logLine(`${p}  ${ev.ok ? "·" : "✗"} ${ev.index + 1} ${ev.kind} ${ev.message} (${ev.duration_ms} ms)`); break;
+    case "checkpoint": logLine(`${p}  ${ev.result.verdict.toUpperCase()} checkpoint ${ev.result.name}${ev.result.metrics ? ` diff ${(ev.result.metrics.diff_ratio * 100).toFixed(4)}%` : ""}`); break;
+    case "case_finished": S.runCount.done++; $("#runProgress").textContent = `${S.runCount.done}/${S.runCount.total} done`; logLine(`${p}  = ${ev.case_id}: ${ev.verdict.toUpperCase()}${ev.error ? " — " + ev.error : ""}`); break;
     case "run_finished": logLine(`\n${ev.summary.cases} cases: ${ev.summary.passed} pass, ${ev.summary.failed} fail, ${ev.summary.new} new, ${ev.summary.unstable} unstable, ${ev.summary.errors} error`); break;
   }
 }

@@ -89,6 +89,9 @@ impl LocalStore {
         if !root.join(PROJECT_FILE).is_file() {
             bail!("{} not found in {} (run `vrt init` first)", PROJECT_FILE, root.display());
         }
+        // Absolute, so that `${project_dir}`, `${artifact_dir}` and `${instance_dir}` still
+        // work for programs started in another folder (`vrt -C proj`).
+        let root = std::path::absolute(&root).unwrap_or(root);
         Ok(LocalStore { root })
     }
 
@@ -97,7 +100,7 @@ impl LocalStore {
         let mut cur = Some(start);
         while let Some(d) = cur {
             if d.join(PROJECT_FILE).is_file() {
-                return Ok(LocalStore { root: d.to_path_buf() });
+                return Ok(LocalStore { root: std::path::absolute(d).unwrap_or_else(|_| d.to_path_buf()) });
             }
             cur = d.parent();
         }

@@ -1034,3 +1034,73 @@ fn tc_nfr_04_cleanup() {
     p.vrt(&["run"]);
     check(&p);
 }
+
+// ---------------------------------------------------------------- PAR
+
+/// TC-PAR-01: parallel workers with `parallel.xvfb`: each worker has its own
+/// display, so copies of the same app (same title) get their own clicks and
+/// screenshots; results are merged into one run in selection order.
+#[test]
+fn tc_par_01_parallel_xvfb() {
+    need_x!();
+    let m = marker("par01");
+    let p = Proj::new();
+    p.project(
+        &fx_with("app", &m, STATIC, false, ", window: { width: 640, height: 480 }"),
+        "parallel:\n  workers: 2\n  xvfb: true\n  xvfb_screen: 1024x768x24\n  instances:\n    - { slot: a }\n    - { slot: b }\n",
+    );
+    for i in 1..=4 {
+        p.case(
+            &format!("c{i}.yaml"),
+            &format!(
+                "id: c{i}\ntarget: app\nsteps:\n  - launch: {{}}\n  - script: {{ run: [sh, -c, 'echo \"$DISPLAY ${{slot}}\" >> \"${{instance_dir}}/log\"'] }}\n  - click: {{ x: 140, y: 110 }}\n  - capture: {{ name: clicked }}\n"
+            ),
+        );
+    }
+    let out = p.vrt(&["run", "--new-ok"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    let (_, run) = p.last_run();
+    assert_eq!(run["workers"], 2);
+    let ids: Vec<&str> = run["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["c1", "c2", "c3", "c4"]);
+    for i in 1..=4 {
+        let img = p.image(&format!("c{i}/clicked.actual.png"));
+        assert_eq!(
+            px(&img, 50, 90),
+            GREEN,
+            "c{i}: the click reached its own copy"
+        );
+    }
+    let dir = p.run_dir();
+    let l1 = std::fs::read_to_string(dir.join("instances/1/log")).unwrap_or_default();
+    let l2 = std::fs::read_to_string(dir.join("instances/2/log")).unwrap_or_default();
+    let d1: Vec<&str> = l1.lines().collect();
+    let d2: Vec<&str> = l2.lines().collect();
+    assert!(
+        !d1.is_empty() && !d2.is_empty(),
+        "both workers ran cases: {l1:?} {l2:?}"
+    );
+    assert!(
+        d1.iter().all(|l| l.ends_with(" a")) && d2.iter().all(|l| l.ends_with(" b")),
+        "{l1:?} {l2:?}"
+    );
+    let disp = |l: &str| l.split(' ').next().unwrap().to_string();
+    assert_ne!(disp(d1[0]), disp(d2[0]), "workers share a display");
+    assert_ne!(
+        disp(d1[0]),
+        display().unwrap(),
+        "worker uses the caller's display"
+    );
+    // Approve and run again in parallel: every case passes.
+    assert_eq!(p.vrt(&["approve"]).code, 0);
+    let out = p.vrt(&["run"]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert_gone(&m);
+    // The Xvfb servers are gone too.
+    assert!(alive(&format!("Xvfb {}", disp(d1[0]))).is_empty());
+}

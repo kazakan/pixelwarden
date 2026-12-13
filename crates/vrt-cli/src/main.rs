@@ -88,6 +88,9 @@ enum Cmd {
         /// values (repeatable): --var host=10.0.0.5
         #[arg(long = "var", value_name = "NAME=VALUE")]
         vars: Vec<String>,
+        /// Run this many cases at the same time (default: parallel.workers in vrt.yaml, else 1).
+        #[arg(short = 'j', long, value_name = "N")]
+        workers: Option<usize>,
     },
     /// Accept actual images of a run as the new baselines.
     Approve {
@@ -253,18 +256,19 @@ fn real_main(cli: Cli) -> Result<i32> {
         Cmd::Var { cmd } => manage::var(&open_store(&cli.project)?, cmd),
         Cmd::Runs { cmd } => manage::runs(&open_store(&cli.project)?, cmd),
         Cmd::Gui => manage::gui(cli.project.clone()),
-        Cmd::Run { cases, tag, suite, fail_fast, new_ok, json, vars } => {
+        Cmd::Run { cases, tag, suite, fail_fast, new_ok, json, vars, workers } => {
             let vars = vars.iter().map(|a| vrt_core::vars::parse_assignment(a).map_err(|e| anyhow!("--var: {e}"))).collect::<Result<_>>()?;
             let store = open_store(&cli.project)?;
-            let mut factory = ProcessAdapterFactory;
+            let mut factory = ProcessAdapterFactory::default();
+            let mut printer = EventPrinter::default();
             let mut print = |ev: &RunEvent| {
                 if json {
                     println!("{}", serde_json::to_string(ev).unwrap_or_default());
                 } else {
-                    print_event(ev);
+                    printer.print(ev);
                 }
             };
-            let mut runner = Runner { assets: &store, results: &store, factory: &mut factory, on_event: &mut print, fail_fast };
+            let mut runner = Runner { assets: &store, results: &store, factory: &mut factory, on_event: &mut print, fail_fast, workers };
             let run = runner.run(&Selection { cases, tags: manage::split_list(&tag), suite, vars })?;
             let dir = store.run_dir(&run.run_id);
             report::write_reports(&run, &dir)?;
@@ -348,14 +352,48 @@ fn real_main(cli: Cli) -> Result<i32> {
     }
 }
 
-fn print_event(ev: &RunEvent) {
+/// Prints run events as text. In parallel runs every line about a case
+/// starts with `[n]`, the worker running it, because cases interleave.
+#[derive(Default)]
+struct EventPrinter {
+    workers: usize,
+    instance_of: std::collections::HashMap<String, usize>,
+}
+
+impl EventPrinter {
+    fn print(&mut self, ev: &RunEvent) {
+        let case_id = match ev {
+            RunEvent::CaseStarted { case_id, instance, .. } => {
+                self.instance_of.insert(case_id.clone(), *instance);
+                Some(case_id)
+            }
+            RunEvent::EnvDetected { case_id, .. } | RunEvent::StepFinished { case_id, .. } | RunEvent::Checkpoint { case_id, .. } | RunEvent::CaseFinished { case_id, .. } => {
+                Some(case_id)
+            }
+            RunEvent::RunStarted { workers, .. } => {
+                self.workers = *workers;
+                None
+            }
+            RunEvent::RunFinished { .. } => None,
+        };
+        let prefix = match case_id.and_then(|c| self.instance_of.get(c)) {
+            Some(i) if self.workers > 1 => format!("[{i}] "),
+            _ => String::new(),
+        };
+        print_event(ev, &prefix);
+    }
+}
+
+fn print_event(ev: &RunEvent, p: &str) {
     match ev {
-        RunEvent::RunStarted { run_id, cases } => println!("run {run_id}: {} case(s)", cases.len()),
-        RunEvent::CaseStarted { case_id, title } => println!("\n▶ {case_id} {title}"),
+        RunEvent::RunStarted { run_id, cases, workers } => {
+            println!("run {run_id}: {} case(s){}", cases.len(), if *workers > 1 { format!(", {workers} at a time") } else { String::new() })
+        }
+        RunEvent::CaseStarted { case_id, title, .. } => println!("\n{p}▶ {case_id} {title}"),
         RunEvent::EnvDetected { env_key, env, .. } => {
-            println!("  env {env_key}");
+            println!("{p}  env {env_key}");
             for w in &env.warnings {
-                println!("  ! {w}");
+                println!("{p}  ! {w}");
             }
         }
         RunEvent::StepFinished { index, kind, ok, message, duration_ms, .. } => {
@@ -363,7 +401,7 @@ fn print_event(ev: &RunEvent) {
                 return; // printed by the Checkpoint event
             }
             let mark = if *ok { "·" } else { "✗" };
-            println!("  {mark} {:>2} {kind:<11} {message} ({duration_ms} ms)", index + 1);
+            println!("{p}  {mark} {:>2} {kind:<11} {message} ({duration_ms} ms)", index + 1);
         }
         RunEvent::Checkpoint { result, .. } => {
             let mark = match result.verdict {
@@ -377,12 +415,12 @@ fn print_event(ev: &RunEvent) {
                 Some(m) => format!("diff {:.4}%{}", m.diff_ratio * 100.0, m.ssim.map(|s| format!(", ssim {s:.4}")).unwrap_or_default()),
                 None => result.reasons.join("; "),
             };
-            println!("  {mark} checkpoint {} {} — {detail}", result.name, result.verdict.as_str().to_uppercase());
+            println!("{p}  {mark} checkpoint {} {} — {detail}", result.name, result.verdict.as_str().to_uppercase());
         }
-        RunEvent::CaseFinished { case_id, verdict, error } => {
-            println!("  = {case_id}: {}", verdict.as_str().to_uppercase());
+        RunEvent::CaseFinished { case_id, verdict, error, .. } => {
+            println!("{p}  = {case_id}: {}", verdict.as_str().to_uppercase());
             if let Some(e) = error {
-                println!("    {e}");
+                println!("{p}    {e}");
             }
         }
         RunEvent::RunFinished { summary: s, .. } => {
@@ -415,7 +453,7 @@ fn doctor(project: &Option<PathBuf>) -> Result<i32> {
     }
     let tmp = std::env::temp_dir().join(format!("vrt-doctor-{}", std::process::id()));
     for a in adapters {
-        match ProcessAdapterFactory.open(&a, &tmp) {
+        match ProcessAdapterFactory::default().open(&a, &tmp) {
             Err(e) => {
                 problems += 1;
                 println!("✗ adapter {a}: {e:#}");

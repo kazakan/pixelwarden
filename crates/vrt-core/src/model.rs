@@ -27,6 +27,87 @@ pub struct Project {
     /// A case's own `vars` override them.
     #[serde(default, deserialize_with = "crate::vars::scalar_map::deserialize", skip_serializing_if = "BTreeMap::is_empty")]
     pub vars: BTreeMap<String, String>,
+    /// Running cases on several instances at once (`parallel:` in `vrt.yaml`).
+    #[serde(default, skip_serializing_if = "Parallel::is_default")]
+    pub parallel: Parallel,
+}
+
+/// `parallel:` in `vrt.yaml`. Each worker runs one case at a time with its
+/// own adapter and its own copy of the target; cases are handed out to free
+/// workers in order.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Parallel {
+    /// How many cases run at the same time. Default: the number of
+    /// `instances`, or 1. `vrt run --workers` overrides it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workers: Option<usize>,
+    /// Variables for each worker (the first map is worker 1, ...), e.g. the
+    /// serial port and folder its copy of the target should use. They win
+    /// over project, case and `--var` values. Every map must define the same
+    /// names. A one-worker run uses the first map.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "instance_maps")]
+    pub instances: Vec<BTreeMap<String, String>>,
+    /// Linux: start a private Xvfb display for each worker and point its
+    /// adapter and scripts at it (`DISPLAY`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub xvfb: bool,
+    /// Screen of those Xvfb displays, `WIDTHxHEIGHTxDEPTH`. Default `1920x1080x24`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xvfb_screen: Option<String>,
+}
+
+fn instance_maps<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<BTreeMap<String, String>>, D::Error> {
+    #[derive(Deserialize)]
+    struct M(#[serde(deserialize_with = "crate::vars::scalar_map::deserialize")] BTreeMap<String, String>);
+    let v: Option<Vec<M>> = Option::deserialize(d)?;
+    Ok(v.unwrap_or_default().into_iter().map(|m| m.0).collect())
+}
+
+impl Parallel {
+    pub fn is_default(&self) -> bool {
+        *self == Parallel::default()
+    }
+
+    /// Workers when the command line does not say.
+    pub fn default_workers(&self) -> usize {
+        self.workers.unwrap_or(self.instances.len()).max(1)
+    }
+
+    /// Problems with the settings, for `vrt validate` and `vrt run`.
+    pub fn validate(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.workers == Some(0) {
+            out.push("parallel.workers must be at least 1".into());
+        }
+        if let (Some(w), n) = (self.workers, self.instances.len()) {
+            if n > 0 && w > n {
+                out.push(format!("parallel.workers is {w} but only {n} instances are listed"));
+            }
+        }
+        if let Some(first) = self.instances.first() {
+            for (i, m) in self.instances.iter().enumerate().skip(1) {
+                if m.keys().ne(first.keys()) {
+                    out.push(format!("parallel.instances: instance {} defines different variables than instance 1", i + 1));
+                }
+            }
+        }
+        for m in &self.instances {
+            for k in m.keys() {
+                if crate::vars::is_builtin(k) || !crate::vars::valid_var_name(k) {
+                    out.push(format!("parallel.instances: cannot define variable `{k}`"));
+                }
+            }
+        }
+        if let Some(s) = &self.xvfb_screen {
+            if crate::xvfb::parse_screen(s).is_none() {
+                out.push(format!("parallel.xvfb_screen {s:?} must look like 1920x1080x24"));
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
 }
 
 pub fn default_env_key() -> String {
@@ -631,7 +712,16 @@ impl Project {
     /// cycles). References to names the project does not define are checked
     /// per case, because a case may define them.
     pub fn validate_vars(&self) -> Vec<String> {
-        crate::vars::check_definitions(&[&self.vars], true)
+        let mut out = crate::vars::check_definitions(&[&self.vars, self.instance_layer()], true);
+        out.extend(self.parallel.validate());
+        out
+    }
+
+    /// The per-instance variables as seen by static checks: the names of
+    /// instance 1 (all instances define the same names).
+    pub fn instance_layer(&self) -> &BTreeMap<String, String> {
+        static EMPTY: BTreeMap<String, String> = BTreeMap::new();
+        self.parallel.instances.first().unwrap_or(&EMPTY)
     }
 }
 
@@ -652,8 +742,9 @@ impl Case {
         // Case variables on top of the project's: built-in names, bad names,
         // unknown references and cycles. Problems that come from the project
         // variables alone are reported once by `Project::validate_vars`.
-        let project_only: std::collections::BTreeSet<String> = crate::vars::check_definitions(&[&project.vars], true).into_iter().collect();
-        for m in crate::vars::check_definitions(&[&project.vars, &self.vars], false) {
+        let project_only: std::collections::BTreeSet<String> =
+            crate::vars::check_definitions(&[&project.vars, project.instance_layer()], true).into_iter().collect();
+        for m in crate::vars::check_definitions(&[&project.vars, &self.vars, project.instance_layer()], false) {
             if !project_only.contains(&m) {
                 push(None, m);
             }
@@ -813,5 +904,30 @@ steps:
         assert_eq!(parse_hex("01 02 ff").unwrap(), vec![1, 2, 255]);
         assert_eq!(parse_hex("0xDEAD").unwrap(), vec![0xde, 0xad]);
         assert!(parse_hex("zz").is_err());
+    }
+
+    #[test]
+    fn parallel_settings() {
+        let p: Project = serde_yaml::from_str(
+            "name: p\ntargets: {app: {adapter: mock}}\nparallel:\n  instances:\n    - {com: COM12, n: 1}\n    - {com: COM13, n: 2}\n",
+        )
+        .unwrap();
+        assert_eq!(p.parallel.default_workers(), 2);
+        assert_eq!(p.parallel.instances[1]["n"], "2");
+        assert!(p.validate_vars().is_empty(), "{:?}", p.validate_vars());
+        // Cases may use instance variables.
+        let c: Case = serde_yaml::from_str("id: c\ntarget: app\nsteps:\n  - launch: {}\n  - type: { text: \"${com} ${instance}\" }\n").unwrap();
+        assert!(c.validate(&p).is_empty(), "{:?}", c.validate(&p));
+
+        let bad: Project = serde_yaml::from_str(
+            "name: p\nparallel:\n  workers: 3\n  xvfb_screen: big\n  instances:\n    - {com: COM12}\n    - {port: 1, instance: 2}\n",
+        )
+        .unwrap();
+        let problems = bad.validate_vars().join("\n");
+        assert!(problems.contains("only 2 instances"), "{problems}");
+        assert!(problems.contains("instance 2 defines different variables"), "{problems}");
+        assert!(problems.contains("cannot define variable `instance`"), "{problems}");
+        assert!(problems.contains("xvfb_screen"), "{problems}");
+        assert_eq!(Project { parallel: Parallel::default(), ..bad }.parallel.default_workers(), 1);
     }
 }

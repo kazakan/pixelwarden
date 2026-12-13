@@ -1083,11 +1083,13 @@ steps:
                     checkpoints: vec![],
                     steps: vec![],
                     duration_ms: 5,
+                    instance: None,
                 })
                 .collect(),
             summary: Default::default(),
             aborted: None,
             selection: Some(RunSelection { suite: Some("nightly".into()), ..Default::default() }),
+            workers: None,
         };
         r.compute_summary();
         s.save_result(&r).unwrap();

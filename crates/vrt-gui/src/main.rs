@@ -280,6 +280,9 @@ struct RunRequest {
     suite: Option<String>,
     #[serde(default)]
     fail_fast: bool,
+    /// Cases at the same time; `None` = the project's `parallel.workers`.
+    #[serde(default)]
+    workers: Option<usize>,
 }
 
 /// Start a run in the background. Progress arrives as `run-event` events
@@ -293,12 +296,12 @@ fn start_run(app: tauri::AppHandle, state: State<AppState>, req: RunRequest) -> 
     let running = state.running.clone();
     vrt_core::cancel::reset();
     std::thread::spawn(move || {
-        let mut factory = ProcessAdapterFactory;
+        let mut factory = ProcessAdapterFactory::default();
         let app2 = app.clone();
         let mut on_event = move |ev: &RunEvent| {
             let _ = app2.emit("run-event", ev);
         };
-        let mut runner = Runner { assets: &s, results: &s, factory: &mut factory, on_event: &mut on_event, fail_fast: req.fail_fast };
+        let mut runner = Runner { assets: &s, results: &s, factory: &mut factory, on_event: &mut on_event, fail_fast: req.fail_fast, workers: req.workers };
         let res = runner.run(&Selection { cases: req.cases, tags: req.tags, suite: req.suite, vars: req.vars });
         match res {
             Ok(run) => {

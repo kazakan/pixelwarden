@@ -1,7 +1,8 @@
 //! `${name}` substitution in step strings, and project variables.
 //!
 //! Variables come from layers, later ones winning: project (`vrt.yaml` `vars:`
-//! and `vars.yaml`), case (`vars:` in the case file), run (`vrt run --var`).
+//! and `vars.yaml`), case (`vars:` in the case file), run (`vrt run --var`),
+//! instance (`parallel.instances` in `vrt.yaml`, for the worker running the case).
 //! Built-in variables (`run_id`, `case_id`, ...) are set by the runner and
 //! cannot be defined by the user. A value may refer to other variables; the
 //! layers are merged first and the references resolved afterwards, so a case
@@ -10,10 +11,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Variables the runner sets itself. Defining one of them is an error.
-pub const BUILTIN_VARS: &[&str] = &["run_id", "case_id", "artifact_dir", "project_dir", "pid", "window"];
+pub const BUILTIN_VARS: &[&str] = &["run_id", "case_id", "artifact_dir", "project_dir", "instance", "instances", "instance_dir", "pid", "window"];
 
 /// Built-ins known when a case starts (`pid` and `window` only exist after `launch`).
-pub const CASE_START_VARS: &[&str] = &["run_id", "case_id", "artifact_dir", "project_dir"];
+pub const CASE_START_VARS: &[&str] = &["run_id", "case_id", "artifact_dir", "project_dir", "instance", "instances", "instance_dir"];
 
 pub fn is_builtin(name: &str) -> bool {
     BUILTIN_VARS.contains(&name)

@@ -121,7 +121,7 @@ fn handle(session: &mut Option<AuthorSession>, last: &mut Option<RgbaImage>, ima
             if let Some(old) = session.take() {
                 old.close();
             }
-            let s = AuthorSession::open(&root, &project, &target, &case_id, &vars, &mut ProcessAdapterFactory)?;
+            let s = AuthorSession::open(&root, &project, &target, &case_id, &vars, &mut ProcessAdapterFactory::default())?;
             let v = json!({ "caps": s.caps, "env_key": s.env_key, "env": s.env });
             *session = Some(s);
             Ok(v)
