@@ -116,7 +116,7 @@ targets:
 
 A launch script (`.cmd`, PowerShell) that starts the program works the same way. Set `window_title` whenever the window is not opened by the process the target starts.
 
-**Windows: input takes turns.** All copies share one desktop, and keyboard and mouse input go to the window in front. The Windows adapters of all workers (and of other `vrt` runs on the same desktop) therefore take turns through a machine-wide lock for each input step: bring the target to the front, send the input, wait `input_delay_ms`, release. Launching also holds the lock from starting the program until its window is found, and every adapter claims the window it found, so copies with the same title can't swap windows. Waits, scripts, packets, Windows.Graphics.Capture screenshots and comparisons run in parallel. Target `options` for this:
+**Windows: input takes turns.** All copies share one desktop, and keyboard and mouse input go to the window in front. The Windows adapters of all workers (and of other `vrt` runs on the same desktop) therefore take turns through a machine-wide lock for each input step: bring the target to the front, send the input, wait `input_delay_ms`, release. Launching also holds the lock from starting the program until its window is found, and every adapter claims the window it found, so copies with the same title can't swap windows (a target without `path`, which attaches by title, may still join a claimed window). Waits, scripts, packets, Windows.Graphics.Capture screenshots and comparisons run in parallel. Target `options` for this:
 
 | Option | Default | Meaning |
 |---|---|---|

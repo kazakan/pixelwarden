@@ -277,6 +277,8 @@ fn window_title(h: HWND) -> String {
 struct Search {
     pid: Option<u32>,
     title: Option<String>,
+    /// Skip windows another adapter has claimed (when launching a new copy).
+    skip_claimed: bool,
     found: Vec<HWND>,
 }
 
@@ -302,15 +304,15 @@ unsafe extern "system" fn enum_cb(h: HWND, lp: LPARAM) -> BOOL {
         }
     }
     let mut rc = RECT::default();
-    // Windows that another adapter drives (parallel runs) are skipped.
-    if GetClientRect(h, &mut rc).is_ok() && rc.right - rc.left > 1 && rc.bottom - rc.top > 1 && !crate::lock::is_claimed(h) {
+    // A newly launched copy never takes a window that another adapter drives (parallel runs).
+    if GetClientRect(h, &mut rc).is_ok() && rc.right - rc.left > 1 && rc.bottom - rc.top > 1 && !(s.skip_claimed && crate::lock::is_claimed(h)) {
         s.found.push(h);
     }
     true.into()
 }
 
-fn find_window(pid: Option<u32>, title: Option<&str>) -> Option<HWND> {
-    let mut s = Search { pid, title: title.map(String::from), found: vec![] };
+fn find_window(pid: Option<u32>, title: Option<&str>, skip_claimed: bool) -> Option<HWND> {
+    let mut s = Search { pid, title: title.map(String::from), skip_claimed, found: vec![] };
     unsafe {
         let _ = EnumWindows(Some(enum_cb), LPARAM(&mut s as *mut Search as isize));
     }
@@ -676,7 +678,8 @@ impl Adapter for WinAdapter {
         let by_pid = if spec.window_title.is_some() { None } else { pid };
         let t0 = Instant::now();
         let hwnd = loop {
-            if let Some(h) = find_window(by_pid, spec.window_title.as_deref()) {
+            // Attaching (no `path`) may join a window that another adapter drives.
+            if let Some(h) = find_window(by_pid, spec.window_title.as_deref(), pid.is_some()) {
                 break h;
             }
             if let Some(c) = &mut self.child {
