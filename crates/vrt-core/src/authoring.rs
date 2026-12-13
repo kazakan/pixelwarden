@@ -69,11 +69,13 @@ impl AuthorSession {
         let caps = adapter.capabilities().context("adapter capabilities")?;
         let env = adapter.environment().context("adapter environment")?;
         let key = env_key(&project.env_key, &env);
-        let mut ctx = CaseCtx::new("authoring", case_id, run_dir);
+        let inst = crate::runner::Instance::single(project, run_dir.join("instances").join("1"));
+        let _ = std::fs::create_dir_all(&inst.dir);
+        let mut ctx = CaseCtx::new("authoring", case_id, run_dir, &inst);
         if ctx.resolve_vars(root, &project.vars, vars, &Default::default()).is_err() {
             // Broken variables must not keep the editor from opening: keep the
             // raw values, and the steps that use them report the problem.
-            for (k, v) in project.vars.iter().chain(vars.iter()) {
+            for (k, v) in project.vars.iter().chain(vars.iter()).chain(project.instance_layer().iter()) {
                 if !crate::vars::is_builtin(k) {
                     ctx.vars.insert(k.clone(), v.clone());
                 }

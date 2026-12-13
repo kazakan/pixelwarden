@@ -76,12 +76,13 @@ pub fn html(run: &RunResult) -> String {
     for c in &run.cases {
         let _ = write!(
             rows,
-            "<section class=\"case {v}\"><h2><span class=\"badge {v}\">{v}</span> {id} <small>{title}</small></h2><p class=\"meta\">target <code>{target}</code> · env <code>{env}</code> · {ms} ms</p>",
+            "<section class=\"case {v}\"><h2><span class=\"badge {v}\">{v}</span> {id} <small>{title}</small></h2><p class=\"meta\">target <code>{target}</code> · env <code>{env}</code>{inst} · {ms} ms</p>",
             v = c.verdict,
             id = h(&c.id),
             title = h(&c.title),
             target = h(&c.target),
             env = h(&c.env_key),
+            inst = c.instance.map(|i| format!(" · worker {i}")).unwrap_or_default(),
             ms = c.duration_ms
         );
         if let Some(e) = &c.error {
@@ -152,7 +153,7 @@ section.case{{background:var(--card);border-radius:8px;padding:8px 16px;margin:1
 .slider input{{width:100%}} li.bad{{color:var(--fail)}}
 </style></head><body>
 <h1>VRT report <small>{project} · {run_id}</small></h1>
-<p>{cases} cases: <span class="badge pass">{passed} pass</span> <span class="badge fail">{failed} fail</span> <span class="badge new">{new} new</span> <span class="badge unstable">{unstable} unstable</span> <span class="badge error">{errors} error</span> · host {host} · {started} → {finished}</p>
+<p>{cases} cases: <span class="badge pass">{passed} pass</span> <span class="badge fail">{failed} fail</span> <span class="badge new">{new} new</span> <span class="badge unstable">{unstable} unstable</span> <span class="badge error">{errors} error</span> · host {host}{workers} · {started} → {finished}</p>
 {aborted}{rows}
 </body></html>
 "#,
@@ -165,6 +166,7 @@ section.case{{background:var(--card);border-radius:8px;padding:8px 16px;margin:1
         unstable = s.unstable,
         errors = s.errors,
         host = h(&run.host),
+        workers = run.workers.map(|w| format!(" · {w} workers")).unwrap_or_default(),
         started = h(&run.started_at),
         finished = h(&run.finished_at),
     )

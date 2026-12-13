@@ -96,6 +96,9 @@ pub struct CaseResult {
     pub checkpoints: Vec<CheckpointResult>,
     pub steps: Vec<StepLog>,
     pub duration_ms: u64,
+    /// The worker that ran the case, in parallel runs (1-based).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -138,6 +141,9 @@ pub struct RunResult {
     /// What was asked for (missing in results written before 0.2.0).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selection: Option<RunSelection>,
+    /// Cases that ran at the same time, for parallel runs (absent = 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workers: Option<usize>,
 }
 
 /// The selection a run was started with.

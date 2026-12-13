@@ -16,6 +16,8 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 /// Progress events.
@@ -23,23 +25,44 @@ use std::time::{Duration, Instant};
 #[serde(tag = "event", rename_all = "snake_case")]
 #[allow(clippy::large_enum_variant)] // short-lived events, boxing buys nothing
 pub enum RunEvent {
-    RunStarted { run_id: String, cases: Vec<String> },
-    CaseStarted { case_id: String, title: String },
+    /// `workers`: cases that run at the same time (1 = one after another).
+    RunStarted { run_id: String, cases: Vec<String>, workers: usize },
+    /// `instance`: the worker (1-based) that runs the case.
+    CaseStarted { case_id: String, title: String, instance: usize },
     EnvDetected { case_id: String, env_key: String, env: EnvInfo },
     StepFinished { case_id: String, index: usize, kind: String, ok: bool, message: String, duration_ms: u64 },
     Checkpoint { case_id: String, result: CheckpointResult },
-    CaseFinished { case_id: String, verdict: Verdict, error: Option<String> },
+    CaseFinished { case_id: String, verdict: Verdict, error: Option<String>, instance: usize },
     RunFinished { run_id: String, summary: crate::result::Summary },
 }
 
 /// Opens adapters by name. The default opens `vrt-adapter-<name>` processes.
 pub trait AdapterFactory {
     fn open(&mut self, name: &str, tmp_dir: &Path) -> Result<Box<dyn Adapter>>;
+
+    /// A factory for another parallel worker whose adapters get `env` on top
+    /// of the inherited environment. Factories that can't be used from other
+    /// threads keep the default, and parallel runs with them fail.
+    fn fork(&self, env: &BTreeMap<String, String>) -> Result<Box<dyn AdapterFactory + Send>> {
+        let _ = env;
+        bail!("this adapter factory cannot run cases in parallel")
+    }
 }
 
-pub struct ProcessAdapterFactory;
+/// Starts adapters as `vrt-adapter-<name>` processes.
+#[derive(Debug, Clone, Default)]
+pub struct ProcessAdapterFactory {
+    /// Extra environment for the adapter processes (and so for the targets they start).
+    pub env: BTreeMap<String, String>,
+}
 
 impl AdapterFactory for ProcessAdapterFactory {
+    fn fork(&self, env: &BTreeMap<String, String>) -> Result<Box<dyn AdapterFactory + Send>> {
+        let mut all = self.env.clone();
+        all.extend(env.iter().map(|(k, v)| (k.clone(), v.clone())));
+        Ok(Box::new(ProcessAdapterFactory { env: all }))
+    }
+
     fn open(&mut self, name: &str, tmp_dir: &Path) -> Result<Box<dyn Adapter>> {
         let exe = crate::rpc::find_adapter(name).ok_or_else(|| {
             anyhow!(
@@ -48,7 +71,7 @@ impl AdapterFactory for ProcessAdapterFactory {
                 name.to_uppercase()
             )
         })?;
-        Ok(Box::new(crate::rpc::RpcAdapter::spawn(name, &exe, tmp_dir)?))
+        Ok(Box::new(crate::rpc::RpcAdapter::spawn_with_env(name, &exe, tmp_dir, &self.env)?))
     }
 }
 
@@ -92,16 +115,48 @@ pub fn select_cases(project: &Project, all: Vec<Case>, sel: &Selection) -> Resul
     Ok((picked, th))
 }
 
-pub struct Runner<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> {
+pub struct Runner<'a, A: AssetStore + Sync + ?Sized, R: ResultStore + Sync + ?Sized> {
     pub assets: &'a A,
     pub results: &'a R,
     pub factory: &'a mut dyn AdapterFactory,
     pub on_event: &'a mut dyn FnMut(&RunEvent),
     /// Stop after the first case that is not `pass`.
     pub fail_fast: bool,
+    /// Cases to run at the same time; `None` = `parallel.workers` from `vrt.yaml`.
+    pub workers: Option<usize>,
 }
 
-impl<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> Runner<'a, A, R> {
+/// The slot a case runs in. With one worker there is a single instance (1 of 1).
+#[derive(Debug, Clone, Default)]
+pub struct Instance {
+    /// 1-based.
+    pub index: usize,
+    pub count: usize,
+    /// `parallel.instances[index - 1]`.
+    pub vars: BTreeMap<String, String>,
+    /// Extra environment for this instance's adapter processes and scripts
+    /// (`DISPLAY` of its Xvfb).
+    pub env: BTreeMap<String, String>,
+    /// A folder of this instance inside the run folder (`${instance_dir}`),
+    /// for files the target or scripts of this instance should keep apart.
+    pub dir: PathBuf,
+}
+
+impl Instance {
+    /// Instance 1 of 1, as used outside runs (authoring).
+    pub fn single(project: &Project, dir: PathBuf) -> Self {
+        Instance { index: 1, count: 1, vars: project.instance_layer().clone(), env: BTreeMap::new(), dir }
+    }
+}
+
+/// What a worker sends to the thread that owns the event callback and the result.
+#[allow(clippy::large_enum_variant)] // short-lived messages, boxing buys nothing
+enum WorkerMsg {
+    Event(RunEvent),
+    Done { index: usize, result: CaseResult, env_problem: Option<String> },
+}
+
+impl<'a, A: AssetStore + Sync + ?Sized, R: ResultStore + Sync + ?Sized> Runner<'a, A, R> {
     pub fn run(&mut self, sel: &Selection) -> Result<RunResult> {
         let project = self.assets.project()?;
         let var_problems = project.validate_vars();
@@ -130,9 +185,19 @@ impl<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> Runner<'a, A, R> {
         if cases.is_empty() {
             bail!("no cases selected");
         }
+        let asked = self.workers.unwrap_or_else(|| project.parallel.default_workers());
+        if asked == 0 {
+            bail!("--workers must be at least 1");
+        }
+        let listed = project.parallel.instances.len();
+        if listed > 0 && asked > listed {
+            bail!("{asked} workers asked for but parallel.instances lists only {listed}");
+        }
+        let workers = asked.min(cases.len());
         let run_id = self.results.new_run()?;
+        let run_dir = self.results.run_dir(&run_id);
         let started = chrono::Local::now();
-        (self.on_event)(&RunEvent::RunStarted { run_id: run_id.clone(), cases: cases.iter().map(|c| c.id.clone()).collect() });
+        (self.on_event)(&RunEvent::RunStarted { run_id: run_id.clone(), cases: cases.iter().map(|c| c.id.clone()).collect(), workers });
 
         let mut run = RunResult {
             run_id: run_id.clone(),
@@ -144,43 +209,59 @@ impl<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> Runner<'a, A, R> {
             summary: Default::default(),
             aborted: None,
             selection: Some(crate::result::RunSelection { cases: sel.cases.clone(), tags: sel.tags.clone(), suite: sel.suite.clone(), vars: sel.vars.clone() }),
+            workers: (workers > 1).then_some(workers),
         };
-        for case in &cases {
-            if crate::cancel::is_cancelled() {
-                run.aborted = Some("cancelled by user".into());
-            }
-            if run.aborted.is_some() {
-                break;
-            }
-            (self.on_event)(&RunEvent::CaseStarted { case_id: case.id.clone(), title: case.title.clone() });
-            let base_th = project.defaults.threshold.overlay(&suite_th);
-            let mut ctx = CaseCtx::new(&run_id, &case.id, self.results.run_dir(&run_id));
-            let result = self.run_case(&project, case, &base_th, &sel.vars, &mut ctx);
-            let (verdict, error) = match &result {
-                Ok(()) => (ctx.checkpoints.iter().map(|c| c.verdict).max().unwrap_or(Verdict::Pass), None),
-                Err(e) => (Verdict::Error, Some(format!("{e:#}"))),
+        let base_th = project.defaults.threshold.overlay(&suite_th);
+
+        // Instances and their displays. Xvfb servers live until the run ends.
+        let mut displays = Vec::new();
+        let mut instances = Vec::new();
+        for i in 1..=workers {
+            let mut inst = Instance {
+                index: i,
+                count: workers,
+                vars: project.parallel.instances.get(i - 1).cloned().unwrap_or_default(),
+                env: BTreeMap::new(),
+                dir: run_dir.join("instances").join(i.to_string()),
             };
-            if let Some(p) = &ctx.env_problem {
-                run.aborted = Some(p.clone());
+            std::fs::create_dir_all(&inst.dir).with_context(|| format!("creating {}", inst.dir.display()))?;
+            if project.parallel.xvfb {
+                let screen = project.parallel.xvfb_screen.as_deref().unwrap_or(crate::xvfb::DEFAULT_SCREEN);
+                let x = crate::xvfb::Xvfb::start(screen).with_context(|| format!("starting Xvfb for instance {i}"))?;
+                inst.env.insert("DISPLAY".into(), x.display());
+                displays.push(x);
             }
-            (self.on_event)(&RunEvent::CaseFinished { case_id: case.id.clone(), verdict, error: error.clone() });
-            run.cases.push(CaseResult {
-                id: case.id.clone(),
-                title: case.title.clone(),
-                target: case.target.clone(),
-                env_key: ctx.env_key.clone().unwrap_or_default(),
-                verdict,
-                error,
-                checkpoints: ctx.checkpoints,
-                steps: ctx.steps,
-                duration_ms: ctx.started.elapsed().as_millis() as u64,
-            });
-            run.compute_summary();
-            self.results.save_result(&run)?;
-            if self.fail_fast && verdict != Verdict::Pass {
-                break;
-            }
+            instances.push(inst);
         }
+
+        if workers == 1 && instances[0].env.is_empty() {
+            // One worker: run in this thread with the caller's factory.
+            let inst = &instances[0];
+            let mut exec = CaseExec { assets: self.assets, results: self.results, factory: &mut *self.factory, on_event: &mut *self.on_event };
+            for case in &cases {
+                if crate::cancel::is_cancelled() {
+                    run.aborted = Some("cancelled by user".into());
+                }
+                if run.aborted.is_some() {
+                    break;
+                }
+                let (result, env_problem) = exec.exec_case(&project, case, &base_th, &sel.vars, &run_id, &run_dir, inst);
+                if env_problem.is_some() {
+                    run.aborted = env_problem;
+                }
+                let verdict = result.verdict;
+                run.cases.push(result);
+                run.compute_summary();
+                self.results.save_result(&run)?;
+                if self.fail_fast && verdict != Verdict::Pass {
+                    break;
+                }
+            }
+        } else {
+            self.run_parallel(&project, &cases, &base_th, sel, &run_id, &run_dir, &instances, &mut run)?;
+        }
+        drop(displays);
+        let _ = std::fs::remove_dir_all(run_dir.join(".tmp"));
         if crate::cancel::is_cancelled() && run.aborted.is_none() {
             run.aborted = Some("cancelled by user".into());
         }
@@ -191,6 +272,126 @@ impl<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> Runner<'a, A, R> {
         Ok(run)
     }
 
+    /// Several workers, one thread each. Each takes the next case that has
+    /// not started yet; results are kept in selection order.
+    #[allow(clippy::too_many_arguments)]
+    fn run_parallel(
+        &mut self,
+        project: &Project,
+        cases: &[Case],
+        base_th: &Threshold,
+        sel: &Selection,
+        run_id: &str,
+        run_dir: &Path,
+        instances: &[Instance],
+        run: &mut RunResult,
+    ) -> Result<()> {
+        let mut factories = Vec::new();
+        for inst in instances {
+            factories.push(self.factory.fork(&inst.env)?);
+        }
+        let next = AtomicUsize::new(0);
+        let stop = AtomicBool::new(false);
+        let mut slots: Vec<Option<CaseResult>> = vec![None; cases.len()];
+        let (assets, results) = (self.assets, self.results);
+        let (tx, rx) = mpsc::channel::<WorkerMsg>();
+        std::thread::scope(|s| -> Result<()> {
+            for (inst, mut factory) in instances.iter().zip(factories) {
+                let tx = tx.clone();
+                let (next, stop) = (&next, &stop);
+                s.spawn(move || {
+                    let ev_tx = tx.clone();
+                    let mut send = move |ev: &RunEvent| {
+                        let _ = ev_tx.send(WorkerMsg::Event(ev.clone()));
+                    };
+                    let mut exec = CaseExec { assets, results, factory: factory.as_mut(), on_event: &mut send };
+                    loop {
+                        if stop.load(Ordering::SeqCst) || crate::cancel::is_cancelled() {
+                            break;
+                        }
+                        let index = next.fetch_add(1, Ordering::SeqCst);
+                        let Some(case) = cases.get(index) else { break };
+                        let (result, env_problem) = exec.exec_case(project, case, base_th, &sel.vars, run_id, run_dir, inst);
+                        if tx.send(WorkerMsg::Done { index, result, env_problem }).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+            drop(tx);
+            let mut save_err = None;
+            for msg in rx {
+                match msg {
+                    WorkerMsg::Event(ev) => (self.on_event)(&ev),
+                    WorkerMsg::Done { index, result, env_problem } => {
+                        if env_problem.is_some() && run.aborted.is_none() {
+                            run.aborted = env_problem;
+                            stop.store(true, Ordering::SeqCst);
+                        }
+                        if self.fail_fast && result.verdict != Verdict::Pass {
+                            stop.store(true, Ordering::SeqCst);
+                        }
+                        slots[index] = Some(result);
+                        run.cases = slots.iter().flatten().cloned().collect();
+                        run.compute_summary();
+                        if let Err(e) = results.save_result(run) {
+                            // Stop handing out cases; report the error after the workers end.
+                            stop.store(true, Ordering::SeqCst);
+                            save_err.get_or_insert(e);
+                        }
+                    }
+                }
+            }
+            save_err.map_or(Ok(()), Err)
+        })
+    }
+}
+
+/// Runs cases one after another for one worker.
+struct CaseExec<'x, A: AssetStore + ?Sized, R: ResultStore + ?Sized> {
+    assets: &'x A,
+    results: &'x R,
+    factory: &'x mut dyn AdapterFactory,
+    on_event: &'x mut dyn FnMut(&RunEvent),
+}
+
+impl<'x, A: AssetStore + ?Sized, R: ResultStore + ?Sized> CaseExec<'x, A, R> {
+    /// Run one case and build its result. Also returns an environment
+    /// problem (locked screen, ...) that should stop the whole run.
+    #[allow(clippy::too_many_arguments)]
+    fn exec_case(
+        &mut self,
+        project: &Project,
+        case: &Case,
+        base_th: &Threshold,
+        run_vars: &BTreeMap<String, String>,
+        run_id: &str,
+        run_dir: &Path,
+        inst: &Instance,
+    ) -> (CaseResult, Option<String>) {
+        (self.on_event)(&RunEvent::CaseStarted { case_id: case.id.clone(), title: case.title.clone(), instance: inst.index });
+        let mut ctx = CaseCtx::new(run_id, &case.id, run_dir.to_path_buf(), inst);
+        let result = self.run_case(project, case, base_th, run_vars, &mut ctx);
+        let (verdict, error) = match &result {
+            Ok(()) => (ctx.checkpoints.iter().map(|c| c.verdict).max().unwrap_or(Verdict::Pass), None),
+            Err(e) => (Verdict::Error, Some(format!("{e:#}"))),
+        };
+        (self.on_event)(&RunEvent::CaseFinished { case_id: case.id.clone(), verdict, error: error.clone(), instance: inst.index });
+        let r = CaseResult {
+            id: case.id.clone(),
+            title: case.title.clone(),
+            target: case.target.clone(),
+            env_key: ctx.env_key.clone().unwrap_or_default(),
+            verdict,
+            error,
+            checkpoints: std::mem::take(&mut ctx.checkpoints),
+            steps: std::mem::take(&mut ctx.steps),
+            duration_ms: ctx.started.elapsed().as_millis() as u64,
+            instance: (inst.count > 1).then_some(inst.index),
+        };
+        (r, ctx.env_problem.take())
+    }
+
     fn run_case(&mut self, project: &Project, case: &Case, base_th: &Threshold, run_vars: &BTreeMap<String, String>, ctx: &mut CaseCtx) -> Result<()> {
         let issues = case.validate(project);
         if !issues.is_empty() {
@@ -198,7 +399,8 @@ impl<'a, A: AssetStore + ?Sized, R: ResultStore + ?Sized> Runner<'a, A, R> {
         }
         ctx.resolve_vars(self.assets.root(), &project.vars, &case.vars, run_vars)?;
         let target = &project.targets.get(&case.target).unwrap().for_os(std::env::consts::OS);
-        let tmp = ctx.run_dir.join(".tmp");
+        // Per instance: workers must not remove each other's files.
+        let tmp = ctx.run_dir.join(".tmp").join(ctx.vars.get("instance").cloned().unwrap_or_default());
         let mut adapter = self.factory.open(&target.adapter, &tmp)?;
         let r = self.run_steps(project, case, target, base_th, adapter.as_mut(), ctx);
         // Cleanup always runs.
@@ -478,6 +680,10 @@ pub(crate) struct CaseCtx {
     pub(crate) run_id: String,
     pub(crate) run_dir: PathBuf,
     started: Instant,
+    /// Extra environment for scripts (the instance's `DISPLAY`).
+    pub(crate) env: BTreeMap<String, String>,
+    /// `parallel.instances` values of the instance; they win over the other layers.
+    instance_vars: BTreeMap<String, String>,
     pub(crate) vars: BTreeMap<String, String>,
     checkpoints: Vec<CheckpointResult>,
     steps: Vec<StepLog>,
@@ -491,16 +697,21 @@ pub(crate) struct CaseCtx {
 
 impl CaseCtx {
     /// Starts with the built-in variables only; [`CaseCtx::resolve_vars`] adds the user's.
-    pub(crate) fn new(run_id: &str, case_id: &str, run_dir: PathBuf) -> Self {
+    pub(crate) fn new(run_id: &str, case_id: &str, run_dir: PathBuf, inst: &Instance) -> Self {
         let mut vars = BTreeMap::new();
         vars.insert("run_id".into(), run_id.into());
         vars.insert("case_id".into(), case_id.into());
         let artifacts = run_dir.join(case_id);
         vars.insert("artifact_dir".into(), artifacts.display().to_string());
+        vars.insert("instance".into(), inst.index.to_string());
+        vars.insert("instances".into(), inst.count.to_string());
+        vars.insert("instance_dir".into(), inst.dir.display().to_string());
         CaseCtx {
             run_id: run_id.into(),
             run_dir,
             started: Instant::now(),
+            env: inst.env.clone(),
+            instance_vars: inst.vars.clone(),
             vars,
             checkpoints: vec![],
             steps: vec![],
@@ -512,11 +723,14 @@ impl CaseCtx {
         }
     }
 
-    /// Add `project_dir` and the user's variables: project < case < run, with
-    /// references resolved after merging. Built-ins win.
+    /// Add `project_dir` and the user's variables: project < case < run <
+    /// instance, with references resolved after merging. Built-ins win.
     pub(crate) fn resolve_vars(&mut self, root: &Path, project: &BTreeMap<String, String>, case: &BTreeMap<String, String>, run: &BTreeMap<String, String>) -> Result<()> {
         self.vars.insert("project_dir".into(), root.display().to_string());
-        self.vars = crate::vars::resolve(&[project, case, run], &self.vars).map_err(|e| anyhow!(e))?;
+        let inst = std::mem::take(&mut self.instance_vars);
+        let r = crate::vars::resolve(&[project, case, run, &inst], &self.vars).map_err(|e| anyhow!(e));
+        self.instance_vars = inst;
+        self.vars = r?;
         Ok(())
     }
 }
@@ -565,6 +779,7 @@ pub(crate) fn run_script(project: &Project, root: &Path, ctx: &mut CaseCtx, sc: 
     let mut cmd = Command::new(&program);
     cmd.args(&args[1..]).current_dir(root);
     crate::proc::new_group(&mut cmd);
+    cmd.envs(&ctx.env);
     for (k, v) in &ctx.vars {
         cmd.env(format!("VRT_{}", k.to_uppercase()), v);
     }

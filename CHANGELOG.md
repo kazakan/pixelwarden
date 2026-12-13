@@ -6,6 +6,38 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-13
+
+Parallel runs.
+
+### Added
+- `vrt run -j N` / `--workers N` and `parallel.workers` in `vrt.yaml`: run N cases at the same
+  time. Each worker has its own adapter and its own copy of the target and takes the next case
+  that has not started. Results are merged into one run in selection order; `result.json` and
+  the report record the number of workers and the worker of each case. `--fail-fast` stops
+  handing out cases; running ones finish.
+- Per-worker variables: built-ins `${instance}` (1..N), `${instances}` and `${instance_dir}`
+  (an empty folder per worker in the run folder), and `parallel.instances` in `vrt.yaml`, one
+  map of values per worker (e.g. the serial port and folder its copy should use). They work in
+  steps and target fields, and scripts get them as `VRT_INSTANCE`, ... A target can start the
+  program through an isolating wrapper or launch script with the worker's values.
+- Windows adapter: input steps of all adapters on the desktop take turns through a
+  machine-wide lock (focus, send, `input_delay_ms`), and a launch holds it until its window is
+  found. Adapters claim the window they drive, so copies of the same program with the same
+  title don't take each other's windows. Waits, scripts, WGC screenshots and comparisons run
+  in parallel. Target options `input_lock` (default true) and `focus_capture` (take the lock
+  and focus the window for screenshots too).
+- Linux: `parallel.xvfb: true` starts a private Xvfb display per worker (`xvfb_screen`,
+  default `1920x1080x24`).
+- Run events: `run_started.workers`, `case_started.instance`, `case_finished.instance`. The CLI
+  and the desktop app prefix the lines of parallel runs with `[n]`.
+
+### Changed
+- `instance`, `instances` and `instance_dir` are now built-in variable names; a project or
+  case variable with one of these names must be renamed.
+- `ProcessAdapterFactory` (library) is a struct with an `env` field; use
+  `ProcessAdapterFactory::default()`.
+
 ## [0.4.0] - 2026-12-10
 
 Easier test-case authoring.

@@ -645,7 +645,7 @@ fn record(store: &LocalStore, id: &str, after: Option<usize>) -> Result<i32> {
     use vrt_core::model::{Checkpoint, Step};
     let (_, case) = catalog::find_case(store, id)?;
     let project = store.project()?;
-    let mut s = vrt_core::authoring::AuthorSession::open(store.root(), &project, &case.target, &case.id, &case.vars, &mut vrt_core::runner::ProcessAdapterFactory)?;
+    let mut s = vrt_core::authoring::AuthorSession::open(store.root(), &project, &case.target, &case.id, &case.vars, &mut vrt_core::runner::ProcessAdapterFactory::default())?;
     if !s.caps.record {
         bail!("the `{}` adapter cannot record input; use the step editor in the app (`vrt gui`) to click and type on a live view", s.caps.adapter);
     }

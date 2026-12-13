@@ -23,5 +23,6 @@ pub mod stabilize;
 pub mod store;
 pub mod template;
 pub mod vars;
+pub mod xvfb;
 
 pub use image::RgbaImage;

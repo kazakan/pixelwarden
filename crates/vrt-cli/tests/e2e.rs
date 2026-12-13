@@ -264,3 +264,86 @@ fn compare_and_init_commands() {
     let (code, out) = vrt(d.path(), &["compare", pa.to_str().unwrap(), pb.to_str().unwrap(), "--mask", "5,5,1,1"], &[]);
     assert_eq!(code, 0, "{out}");
 }
+
+#[test]
+fn parallel_workers_get_their_own_instance() {
+    let d = setup();
+    let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    sock.set_read_timeout(Some(std::time::Duration::from_secs(20)))
+        .unwrap();
+    let port = sock.local_addr().unwrap().port();
+    std::fs::write(
+        d.path().join("vrt.yaml"),
+        format!("{PROJECT}vars:\n  com: COM8\nparallel:\n  workers: 2\n  instances:\n    - {{ com: COM12 }}\n    - {{ com: COM13 }}\n"),
+    )
+    .unwrap();
+    for i in 1..=4 {
+        let case = format!(
+            "id: p{i}\ntarget: mock\nsteps:\n  - launch: {{}}\n  - wait: {{ ms: 300 }}\n  - packet: {{ proto: udp, to: \"127.0.0.1:{port}\", text: \"${{case_id}} ${{instance}}/${{instances}} ${{com}}\" }}\n  - capture: {{ name: s }}\n"
+        );
+        std::fs::write(d.path().join(format!("cases/p{i}.yaml")), case).unwrap();
+    }
+    let (code, out) = vrt(d.path(), &["validate"], &[]);
+    assert_eq!(code, 0, "{out}");
+    let (code, out) = vrt(d.path(), &["run", "p1", "p2", "p3", "p4", "--new-ok"], &[]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("4 case(s), 2 at a time"), "{out}");
+    assert!(out.contains("[1] ▶") && out.contains("[2] ▶"), "{out}");
+    let mut got = Vec::new();
+    for _ in 0..4 {
+        let mut buf = [0u8; 128];
+        let n = sock.recv(&mut buf).unwrap();
+        got.push(String::from_utf8_lossy(&buf[..n]).to_string());
+    }
+    got.sort();
+    for g in &got {
+        let parts: Vec<&str> = g.split(' ').collect();
+        let want = if parts[1] == "1/2" { "COM12" } else { "COM13" };
+        assert!(parts[1] == "1/2" || parts[1] == "2/2", "{g}");
+        assert_eq!(
+            parts[2], want,
+            "instance variables win over project vars: {g}"
+        );
+    }
+    // Both workers did work; results stay in selection order with the worker recorded.
+    assert!(
+        got.iter().any(|g| g.contains(" 1/2 ")) && got.iter().any(|g| g.contains(" 2/2 ")),
+        "{got:?}"
+    );
+    let runs = d.path().join(".vrt/runs");
+    let run = std::fs::read_dir(&runs)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let res: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(run.join("result.json")).unwrap()).unwrap();
+    assert_eq!(res["workers"], 2);
+    let ids: Vec<&str> = res["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["p1", "p2", "p3", "p4"]);
+    assert!(res["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|c| c["instance"].as_u64().is_some()));
+    assert!(run.join("instances/1").is_dir() && run.join("instances/2").is_dir());
+
+    // One worker from the command line: instance 1's variables, no prefixes.
+    let (code, out) = vrt(d.path(), &["run", "p1", "-j", "1", "--new-ok"], &[]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("[1] "), "{out}");
+    let mut buf = [0u8; 128];
+    let n = sock.recv(&mut buf).unwrap();
+    assert_eq!(String::from_utf8_lossy(&buf[..n]), "p1 1/1 COM12");
+
+    // More workers than listed instances is an error.
+    let (code, out) = vrt(d.path(), &["run", "-j", "3"], &[]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("lists only 2"), "{out}");
+}

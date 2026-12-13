@@ -68,7 +68,13 @@ pub struct RpcAdapter {
 impl RpcAdapter {
     /// Start `program` and talk to it over stdio.
     pub fn spawn(name: &str, program: &Path, tmp_dir: &Path) -> Result<Self> {
+        Self::spawn_with_env(name, program, tmp_dir, &Default::default())
+    }
+
+    /// [`RpcAdapter::spawn`] with extra environment variables for the adapter process.
+    pub fn spawn_with_env(name: &str, program: &Path, tmp_dir: &Path, env: &std::collections::BTreeMap<String, String>) -> Result<Self> {
         let mut cmd = Command::new(program);
+        cmd.envs(env);
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
         // Ctrl+C goes to vrt only; vrt then closes the app and stops the adapter in order.
         // (On Windows a console Ctrl+C otherwise kills the adapter at once and the app is left running.)

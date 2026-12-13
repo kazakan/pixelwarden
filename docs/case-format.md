@@ -67,14 +67,65 @@ user: qa
 | project | `vrt.yaml` `vars:`, `vars.yaml` | every case: step strings, `script.env`, `VRT_<NAME>` for scripts, and target `path`, `args`, `cwd`, `env`, `window_title` | — |
 | case | `vars:` in the case file | that case only | project |
 | run | `vrt run --var NAME=VALUE` (repeatable) | every case of that run | project and case |
+| instance | `parallel.instances` in `vrt.yaml` | cases run by that worker ([parallel runs](#parallel-runs)) | project, case and run |
 | script output | JSON on a script's last stdout line | later steps of that case | everything above |
 
 - The layers are merged first and references are resolved afterwards, so a case that sets `port` also changes a project `server: "${host}:${port}"`.
-- Built-in variables (`run_id`, `case_id`, `artifact_dir`, `project_dir`, `pid`, `window`) cannot be defined or set; `vrt validate` reports it. Variable values may use `run_id`, `case_id`, `artifact_dir` and `project_dir`; `pid` and `window` exist only after `launch`, so use them in steps.
+- Built-in variables (`run_id`, `case_id`, `artifact_dir`, `project_dir`, `instance`, `instances`, `instance_dir`, `pid`, `window`) cannot be defined or set; `vrt validate` reports it. Variable values may use all of them except `pid` and `window`; `pid` and `window` exist only after `launch`, so use them in steps.
 - Names use letters, digits, `_`, `-` and `.`, and start with a letter or `_`.
 - An unknown `${name}` is an error, and so is a cycle (`a: ${b}`, `b: ${a}`). A project variable may refer to a name that only the cases define; each case that does not define it fails validation.
 - `$${` writes a literal `${`.
 - There is no suite scope: the same case can be in several suites, or run by id without one.
+
+## Parallel runs
+
+`vrt run -j N` (or `parallel.workers` in `vrt.yaml`) runs N cases at the same time. Each worker runs one case at a time with its own adapter process and its own copy of the target, and takes the next case that has not started. All cases end up in one run: `result.json`, `report.html` and `junit.xml` list them in selection order and record which worker ran each one. With `--fail-fast` (or a locked screen) no new case starts; cases already running finish.
+
+```yaml
+# vrt.yaml
+parallel:
+  workers: 2                  # default: the number of instances, or 1; vrt run -j overrides it
+  instances:                  # optional: variables for worker 1, worker 2, ... (same names in each)
+    - { com: COM12 }
+    - { com: COM13 }
+  xvfb: false                 # Linux: a private Xvfb display per worker (DISPLAY)
+  xvfb_screen: 1920x1080x24   # screen of those displays
+```
+
+Every case knows which worker runs it:
+
+| Variable | Value |
+|---|---|
+| `${instance}` | the worker, 1..N (1 in a sequential run) |
+| `${instances}` | N |
+| `${instance_dir}` | `.vrt/runs/<run>/instances/<n>`, an empty folder per worker, created before the first case |
+| `parallel.instances` values | that worker's map; they win over project, case and `--var` values |
+
+They work everywhere variables do, including target `path`, `args`, `cwd`, `env` and `window_title`, and scripts get them as `VRT_INSTANCE`, `VRT_INSTANCES`, `VRT_INSTANCE_DIR` and `VRT_<NAME>`. A sequential run uses the first map of `instances`, so the same cases work both ways.
+
+**Programs with fixed resources.** If the program under test always opens the same serial port or drive, start it through a wrapper that gives each copy its own, and pass the worker's values to the wrapper. pixelwarden only hands out the values; the wrapper does the isolation. For example with [pwiso](https://github.com/kazakan/pwiso) on Windows:
+
+```yaml
+targets:
+  app:
+    adapter: windows
+    path: C:/tools/pwiso.exe
+    args: [run, -q, --map, "Q:=${instance_dir}", --map, "COM8=${com}", --, C:/app/app.exe]
+    window_title: My App      # needed: the window belongs to app.exe, not to the wrapper
+```
+
+A launch script (`.cmd`, PowerShell) that starts the program works the same way. Set `window_title` whenever the window is not opened by the process the target starts.
+
+**Windows: input takes turns.** All copies share one desktop, and keyboard and mouse input go to the window in front. The Windows adapters of all workers (and of other `vrt` runs on the same desktop) therefore take turns through a machine-wide lock for each input step: bring the target to the front, send the input, wait `input_delay_ms`, release. Launching also holds the lock from starting the program until its window is found, and every adapter claims the window it found, so copies with the same title can't swap windows. Waits, scripts, packets, Windows.Graphics.Capture screenshots and comparisons run in parallel. Target `options` for this:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `input_lock` | `true` | `false`: don't take the lock (only for targets that never get input while another run is active) |
+| `focus_capture` | `false` | also take the lock and bring the window to the front for every screenshot, for apps that draw differently without the focus (caret, highlight, paused rendering). Screen capture (`capture: screen`, or the fallback when WGC fails) always does this |
+
+Baselines approved in a sequential run are valid in parallel runs as long as the window has the focus in both cases or the app draws the same without it. If an app changes its look when it loses the focus, use `focus_capture: true`.
+
+**Linux.** With `xvfb: true` every worker gets its own X server, so input and screenshots never meet. Use the same screen size as the display your baselines were approved on: the size is part of the default environment key. Without `xvfb`, workers share `DISPLAY` and their input can collide.
 
 ## Suites in suites/
 
@@ -152,7 +203,7 @@ steps:
 ### Script steps
 
 - A relative program path (`scripts/x.py`) is relative to the project folder; a bare name is looked up in PATH.
-- Scripts get `VRT_RUN_ID`, `VRT_CASE_ID`, `VRT_PID`, `VRT_WINDOW`, `VRT_ARTIFACT_DIR`, `VRT_PROJECT_DIR` and every case variable (`VRT_<name>`) as environment variables.
+- Scripts get `VRT_RUN_ID`, `VRT_CASE_ID`, `VRT_PID`, `VRT_WINDOW`, `VRT_ARTIFACT_DIR`, `VRT_PROJECT_DIR`, `VRT_INSTANCE`, `VRT_INSTANCES`, `VRT_INSTANCE_DIR` and every case variable (`VRT_<name>`) as environment variables.
 - A non-zero exit code or a timeout makes the case a run error (error). The whole process tree is killed.
 - If the last line of standard output is a JSON object, its string/number fields become `${variables}` for later steps.
 - Output is saved in `.vrt/runs/<run>/<case>/script-N.log`.

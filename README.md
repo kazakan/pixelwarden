@@ -84,7 +84,7 @@ On Windows the app needs the WebView2 runtime, which Windows 10/11 already have.
 
 ## Test-case management
 
-Cases are YAML files under `cases/`; the folders under `cases/` are **groups** (`cases/login/ok.yaml` is in group `login`). Besides `title` and `tags`, a case can carry `description`, `priority` (p0-p3), `status` (`active`, `draft`, `disabled`), `owner` and free `meta` fields. Draft and disabled cases are left out of `vrt run` with no case ids, `--tag` and `--suite`, but still run when named by id. Suites can live in `vrt.yaml` or in `suites/<name>.yaml` (where `vrt suite` and the app write them). Every run records what was selected, so the history shows which suite or tags it ran. Project variables (`vars:` in `vrt.yaml`, or `vars.yaml`) are shared by all cases and targets as `${name}`; a case's own `vars` override them, and `vrt run --var` overrides both for one run. See [docs/case-format.md](docs/case-format.md).
+Cases are YAML files under `cases/`; the folders under `cases/` are **groups** (`cases/login/ok.yaml` is in group `login`). Besides `title` and `tags`, a case can carry `description`, `priority` (p0-p3), `status` (`active`, `draft`, `disabled`), `owner` and free `meta` fields. Draft and disabled cases are left out of `vrt run` with no case ids, `--tag` and `--suite`, but still run when named by id. Suites can live in `vrt.yaml` or in `suites/<name>.yaml` (where `vrt suite` and the app write them). Every run records what was selected, so the history shows which suite or tags it ran. Project variables (`vars:` in `vrt.yaml`, or `vars.yaml`) are shared by all cases and targets as `${name}`; a case's own `vars` override them, and `vrt run --var` overrides both for one run. `vrt run -j N` runs N cases at the same time, each worker with its own copy of the target and its own `${instance}` values (for example a serial port per copy); on Windows the workers take turns for input. See [docs/case-format.md](docs/case-format.md) and its [parallel runs](docs/case-format.md#parallel-runs) section.
 
 ```powershell
 vrt list --group login --status active --last fail      # filters: --tag --group --priority --status --last --search, --json
@@ -99,6 +99,7 @@ vrt case record checkout                                 # launch the app, recor
 vrt suite new smoke --tag smoke --case login-success --description "quick checks"
 vrt var set server 127.0.0.1:47001                       # project variable in vars.yaml, used as ${server}
 vrt run --suite nightly --var server=10.0.0.5:47001      # override it for one run
+vrt run --suite nightly -j 3                             # 3 cases at a time (parallel.instances gives each its own values)
 vrt runs prune --keep 50
 ```
 
@@ -115,7 +116,7 @@ vrt runs prune --keep 50
 | `vrt var list\|set\|rm` | project variables in `vars.yaml` (`list` also shows those in `vrt.yaml`) |
 | `vrt runs [list\|rm\|prune --keep N]` | run history |
 | `vrt gui` | open the desktop app on this project |
-| `vrt run [case...] [--tag t] [--suite s] [--var NAME=VALUE] [--fail-fast] [--new-ok] [--json]` | run and compare; writes `report.html` and `junit.xml` |
+| `vrt run [case...] [--tag t] [--suite s] [--var NAME=VALUE] [-j N] [--fail-fast] [--new-ok] [--json]` | run and compare (`-j`: N cases at a time); writes `report.html` and `junit.xml` |
 | `vrt approve [--run id] [--case c] [--checkpoint n] [--failed]` | accept captured images as baselines |
 | `vrt report [--run id]` | regenerate a report |
 | `vrt doctor` | check the environment |
@@ -128,6 +129,7 @@ vrt runs prune --keep 50
 ```
 baselines/<case>/<env>/<checkpoint>.png + .json   (kept in git, with approver, time and hash)
 .vrt/runs/<run-id>/result.json, report.html, junit.xml, <case>/*.actual|expected|diff.png
+.vrt/runs/<run-id>/instances/<n>/                 (${instance_dir}: one folder per worker)
 ```
 
 `<env>` is the environment key (default `{os}-{screen}-{scale}`, e.g. `windows-1920x1080-150pct`): a different resolution or DPI scale is compared against its own baselines.
@@ -164,6 +166,7 @@ VRT follows [Semantic Versioning](https://semver.org/). All crates share the wor
 - SDL advanced mode: proxy DLL for dynamically linked targets to capture right after Present, virtual clock
 - UI Automation / image-template element targeting
 - Web adapter (TypeScript + Playwright), Android (adb)
+- Parallel runs: a workers setting in the desktop app; truly simultaneous input on Windows (one Hyper-V VM or user session per worker); an input lock for workers sharing one X display
 - SQLite index, server-side storage
 
 ## License

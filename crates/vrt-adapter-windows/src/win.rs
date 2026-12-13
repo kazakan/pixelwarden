@@ -72,6 +72,12 @@ pub struct WinAdapter {
     /// We made the target topmost so that a covering window can't take its mouse input.
     topmost: bool,
     recorder: Option<crate::rec::Recorder>,
+    /// Machine-wide input lock shared with other adapter processes (None = `options.input_lock: false`).
+    input_lock: Option<crate::lock::InputLock>,
+    /// Our claim on `hwnd`, so that parallel adapters leave the window alone.
+    claim: Option<crate::lock::Claim>,
+    /// Also hold the input lock and focus the window for screenshots (`options.focus_capture`).
+    focus_capture: bool,
 }
 
 impl WinAdapter {
@@ -83,7 +89,23 @@ impl WinAdapter {
             // Keep the machine and display awake while the adapter runs (nightly runs).
             SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
         }
-        Ok(WinAdapter { hwnd: None, child: None, backend: Backend::Auto, input_delay: Duration::from_millis(30), warned_fallback: false, topmost: false, recorder: None })
+        Ok(WinAdapter {
+            hwnd: None,
+            child: None,
+            backend: Backend::Auto,
+            input_delay: Duration::from_millis(30),
+            warned_fallback: false,
+            topmost: false,
+            recorder: None,
+            input_lock: Some(crate::lock::InputLock::open()?),
+            claim: None,
+            focus_capture: false,
+        })
+    }
+
+    /// Take the machine-wide input lock (see `crate::lock`).
+    fn lock_input(&self) -> Result<Option<crate::lock::InputGuard>> {
+        self.input_lock.as_ref().map(|l| l.acquire(crate::lock::WAIT)).transpose()
     }
 
     fn hwnd(&self) -> Result<HWND> {
@@ -280,7 +302,8 @@ unsafe extern "system" fn enum_cb(h: HWND, lp: LPARAM) -> BOOL {
         }
     }
     let mut rc = RECT::default();
-    if GetClientRect(h, &mut rc).is_ok() && rc.right - rc.left > 1 && rc.bottom - rc.top > 1 {
+    // Windows that another adapter drives (parallel runs) are skipped.
+    if GetClientRect(h, &mut rc).is_ok() && rc.right - rc.left > 1 && rc.bottom - rc.top > 1 && !crate::lock::is_claimed(h) {
         s.found.push(h);
     }
     true.into()
@@ -602,6 +625,16 @@ impl Adapter for WinAdapter {
         if let Some(ms) = spec.options.get("input_delay_ms").and_then(|v| v.as_u64()) {
             self.input_delay = Duration::from_millis(ms);
         }
+        let want_lock = spec.options.get("input_lock").and_then(|v| v.as_bool()).unwrap_or(true);
+        if !want_lock {
+            self.input_lock = None;
+        } else if self.input_lock.is_none() {
+            self.input_lock = Some(crate::lock::InputLock::open()?);
+        }
+        self.focus_capture = spec.options.get("focus_capture").and_then(|v| v.as_bool()).unwrap_or(false);
+        // From starting the program until its window is claimed: no other
+        // adapter may launch (and take our window) or move the focus.
+        let _guard = self.lock_input()?;
         let mut details = BTreeMap::new();
         let pid = match &spec.path {
             Some(path) => {
@@ -658,6 +691,7 @@ impl Adapter for WinAdapter {
             std::thread::sleep(Duration::from_millis(100));
         };
         self.hwnd = Some(hwnd);
+        self.claim = Some(crate::lock::Claim::new(hwnd)?);
         // Windows 11 rounds window corners, which clips the bottom corners of the
         // client area (and lets the desktop show through in screen capture).
         // Ask for square corners; ignored on Windows 10. Opt out with options.square_corners: false.
@@ -683,6 +717,13 @@ impl Adapter for WinAdapter {
 
     fn capture(&mut self, region: Option<Rect>) -> Result<RgbaImage> {
         let h = self.hwnd()?;
+        // Screen capture needs the window in front; so does an app that draws
+        // differently without the focus (`options.focus_capture`).
+        let in_front = self.focus_capture || self.backend == Backend::Screen || self.warned_fallback;
+        let _guard = if in_front { self.lock_input()? } else { None };
+        if in_front {
+            self.focus(h);
+        }
         let img = self.capture_client(h)?;
         match region {
             None => Ok(img),
@@ -692,6 +733,8 @@ impl Adapter for WinAdapter {
 
     fn input(&mut self, action: &InputAction) -> Result<()> {
         let h = self.hwnd()?;
+        // Held until the app has taken the events (input_delay at the end).
+        let _guard = self.lock_input()?;
         self.focus(h);
         match action {
             InputAction::Click { x, y, button, double } => {
@@ -781,6 +824,7 @@ impl Adapter for WinAdapter {
         if let Some(r) = self.recorder.take() {
             r.stop();
         }
+        self.claim = None;
         if let Some(h) = self.hwnd.take() {
             if std::mem::take(&mut self.topmost) && unsafe { IsWindow(Some(h)) }.as_bool() {
                 unsafe {
